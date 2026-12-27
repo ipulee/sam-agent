@@ -9,8 +9,7 @@ import logging
 import random
 import time
 from collections import deque
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import datetime
 
 import httpx
 
@@ -22,6 +21,7 @@ from sam.core.gemini_client import (
     GeminiRestClient,
     LLMResponse,
 )
+from sam.core.time_utils import resolve_tz
 
 logger = logging.getLogger(__name__)
 
@@ -72,15 +72,6 @@ def build_cache_key(
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _resolve_tz(tz_name: str):
-    try:
-        return ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, KeyError, ValueError):
-        if tz_name == "America/Los_Angeles":
-            return timezone(timedelta(hours=-8), name="PST-fallback")
-        return timezone.utc
-
-
 class RateLimitManager:
     """Armored gateway enforcing RPM/TPM/RPD limits, circuit breaker, fallback chain, and cache."""
 
@@ -100,7 +91,7 @@ class RateLimitManager:
         self._base_backoff_seconds = base_backoff_seconds
         self._breaker_threshold = max(1, breaker_threshold)
         self._breaker_cooldown_seconds = max(1.0, breaker_cooldown_seconds)
-        self._tz = _resolve_tz(settings.quota_reset_tz)
+        self._tz = resolve_tz(settings.quota_reset_tz)
 
         self._locks: dict[str, asyncio.Lock] = {
             "brain": asyncio.Lock(),

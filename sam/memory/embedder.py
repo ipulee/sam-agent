@@ -7,25 +7,16 @@ import contextlib
 import logging
 import time
 from collections import deque
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import datetime
 
 import httpx
 
 from sam.config import Settings
 from sam.core.db import get_connection, init_db
 from sam.core.gemini_client import GeminiAPIError, GeminiRateLimitError, GeminiRestClient
+from sam.core.time_utils import resolve_tz
 
 logger = logging.getLogger(__name__)
-
-
-def _resolve_tz(tz_name: str):
-    try:
-        return ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, KeyError, ValueError):
-        if tz_name == "America/Los_Angeles":
-            return timezone(timedelta(hours=-8), name="PST-fallback")
-        return timezone.utc
 
 
 class EmbeddingClient:
@@ -41,7 +32,7 @@ class EmbeddingClient:
         self._settings = settings
         self._client = client
         self._window_seconds = window_seconds
-        self._tz = _resolve_tz(settings.quota_reset_tz)
+        self._tz = resolve_tz(settings.quota_reset_tz)
         self._lock = asyncio.Lock()
         self._window: deque[float] = deque()
         init_db(settings.db_path)

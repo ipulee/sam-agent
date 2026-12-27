@@ -4,34 +4,25 @@ from __future__ import annotations
 
 import contextlib
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sam.config import Settings
 from sam.core.db import get_connection, init_db
 from sam.core.state_manager import StateManager
+from sam.core.time_utils import resolve_tz
 from sam.memory.icm_store import ICMStore
 
 STATIC_INDEX = Path(__file__).parent / "static" / "index.html"
 
 
-def _resolve_tz(tz_name: str):
-    try:
-        return ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, KeyError, ValueError):
-        if tz_name == "America/Los_Angeles":
-            return timezone(timedelta(hours=-8), name="PST-fallback")
-        return timezone.utc
-
-
 def _collect_quota(settings: Settings) -> dict[str, Any]:
     init_db(settings.db_path)
-    today = datetime.now(_resolve_tz(settings.quota_reset_tz)).strftime("%Y-%m-%d")
+    today = datetime.now(resolve_tz(settings.quota_reset_tz)).strftime("%Y-%m-%d")
     with contextlib.closing(get_connection(settings.db_path)) as conn:
         tier_rows = conn.execute(
             "SELECT tier, request_count, token_count FROM api_usage_daily WHERE usage_date = ?",

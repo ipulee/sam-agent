@@ -1,7 +1,8 @@
 # Sovereign Agentic Memory (SAM)
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
-![Version](https://img.shields.io/badge/version-1.1.0-cyan)
+![Tests](https://github.com/ipulee/sam-agent/actions/workflows/tests.yml/badge.svg)
+![Version](https://img.shields.io/badge/version-1.1.1-cyan)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![RAM: ~25-60MB](https://img.shields.io/badge/RAM-~25--60MB-brightgreen)
 

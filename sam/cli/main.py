@@ -16,6 +16,7 @@ from rich.panel import Panel
 from rich.prompt import Confirm
 from rich.table import Table
 
+from sam import __version__
 from sam.agents.fast_mode import answer_fast
 from sam.agents.manager import ExecutionPlan
 from sam.app import SAMRuntime, build_sam_runtime
@@ -358,7 +359,7 @@ def _print_quick_menu() -> None:
             "  [cyan]7[/cyan] Backfill vector    [cyan]8[/cyan] Web dashboard\n"
             "  [cyan]9[/cyan] Backup DB          [cyan]0[/cyan] Keluar\n"
             "[dim]Perintah tambahan: /forget <nama|--all> • /ingest • /export • /show <id>[/dim]",
-            title="SAM v1.1.0",
+            title=f"SAM v{__version__}",
             border_style="cyan",
         )
     )
@@ -538,7 +539,12 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="sam",
-        description="Sovereign Agentic Memory (SAM) v1.1.0 — Autonomous Multi-Agent CLI",
+        description=f"Sovereign Agentic Memory (SAM) v{__version__} — Autonomous Multi-Agent CLI",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"sam {__version__}",
     )
     sub = parser.add_subparsers(dest="command")
 

@@ -1,6 +1,8 @@
 # Environment & Secrets
 .env
 .env.local
+.env.*
+!.env.example
 *.pem
 *.key
 
@@ -20,7 +22,11 @@ data/*.db-shm
 data/*.log
 logs/
 
-# Aider & Editor Artifacts
+# Packaging / Build Artifacts
+build/
+dist/
+
+# Aider, Packing & Local Runtime Artifacts
 .aider*
 .vscode/
 .idea/
@@ -31,6 +37,10 @@ cmd.txt
 plan.md
 backups/
 data/.sam_history
+data/undo/
 AGENTS.md
 exports/
 inbox/
+workspace/
+sam-handoff.xml
+repomix-output*
