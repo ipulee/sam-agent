@@ -1,0 +1,13 @@
+[Unit]
+Description=SAM Autonomous Resume Worker & Backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/sam
+EnvironmentFile=/opt/sam/.env
+ExecStart=/opt/sam/.venv/bin/python -m sam resume --yes
+ExecStartPost=/opt/sam/.venv/bin/python -m sam backup /opt/sam/backups
+Restart=on-failure
+RestartSec=30

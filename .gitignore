@@ -1,0 +1,34 @@
+# Environment & Secrets
+.env
+.env.local
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Runtime Data & SQLite WAL files
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.log
+logs/
+
+# Aider & Editor Artifacts
+.aider*
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+cmd.txt
+plan.md
+backups/
+data/.sam_history
+AGENTS.md

@@ -1,0 +1,460 @@
+"""Single-door RateLimitManager with per-model fallback, fail-fast daily 429, RPM/TPM guard, and cache."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import logging
+import random
+import time
+from collections import deque
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import httpx
+
+from sam.config import ModelTierConfig, Settings
+from sam.core.db import get_connection, init_db
+from sam.core.gemini_client import (
+    GeminiAPIError,
+    GeminiRateLimitError,
+    GeminiRestClient,
+    LLMResponse,
+)
+
+logger = logging.getLogger(__name__)
+
+# Conservative TPM ceiling when routing to Gemma 4 (Google AI Studio free tier cap is 16K TPM).
+GEMMA4_SAFE_TPM_CAP = 14000
+
+
+class QuotaExhaustedError(RuntimeError):
+    """Raised when the persistent daily request quota (RPD) for a tier/chain is exhausted."""
+
+
+def estimate_tokens(text: str) -> int:
+    """Conservative heuristic for token estimation without heavy tokenizer deps."""
+    if not text:
+        return 1
+    return max(1, (len(text) + 2) // 3)
+
+
+def effective_tpm_limit(tier_cfg: ModelTierConfig, model: str) -> int:
+    """Apply model-specific safety caps (e.g., Gemma 4's 16K TPM cap) on fallback."""
+    if model.strip().lower().startswith("gemma-4"):
+        return min(tier_cfg.tpm_limit, GEMMA4_SAFE_TPM_CAP)
+    return tier_cfg.tpm_limit
+
+
+def build_cache_key(
+    *,
+    tier: str,
+    model: str,
+    prompt: str,
+    system_instruction: str | None,
+    temperature: float | None,
+    response_mime_type: str | None,
+) -> str:
+    """Build deterministic SHA-256 cache key for an LLM request."""
+    temp_token = "" if temperature is None else f"{temperature:.4f}"
+    raw = "\x1f".join(
+        [
+            tier.strip().lower(),
+            model.strip(),
+            system_instruction or "",
+            temp_token,
+            response_mime_type or "",
+            prompt,
+        ]
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _resolve_tz(tz_name: str):
+    """Resolve IANA timezone with a Termux-safe fallback for Pacific Time."""
+    try:
+        return ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
+        if tz_name == "America/Los_Angeles":
+            return timezone(timedelta(hours=-8), name="PST-fallback")
+        return timezone.utc
+
+
+class RateLimitManager:
+    """Armored gateway enforcing RPM/TPM/RPD limits, fail-fast daily 429, fallback chain, and cache."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        client: GeminiRestClient,
+        window_seconds: float = 60.0,
+        base_backoff_seconds: float = 2.0,
+    ) -> None:
+        self._settings = settings
+        self._client = client
+        self._window_seconds = window_seconds
+        self._base_backoff_seconds = base_backoff_seconds
+        self._tz = _resolve_tz(settings.quota_reset_tz)
+
+        self._locks: dict[str, asyncio.Lock] = {
+            "brain": asyncio.Lock(),
+            "hands": asyncio.Lock(),
+        }
+        # Separate sliding windows per model ID so fallback models do not block each other.
+        self._windows: dict[str, deque[tuple[float, int]]] = {}
+
+        init_db(settings.db_path)
+
+    def _today_key(self) -> str:
+        return datetime.now(self._tz).strftime("%Y-%m-%d")
+
+    def _get_cached(self, cache_key: str) -> LLMResponse | None:
+        now = time.time()
+        with contextlib.closing(get_connection(self._settings.db_path)) as conn:
+            row = conn.execute(
+                """
+                SELECT tier, model, response_text, input_tokens, output_tokens, expires_at
+                FROM llm_cache
+                WHERE cache_key = ?
+                """,
+                (cache_key,),
+            ).fetchone()
+            if row is None:
+                return None
+            if float(row["expires_at"]) <= now:
+                with conn:
+                    conn.execute("DELETE FROM llm_cache WHERE cache_key = ?", (cache_key,))
+                return None
+            return LLMResponse(
+                text=str(row["response_text"]),
+                model=str(row["model"]),
+                tier=str(row["tier"]),
+                input_tokens=int(row["input_tokens"]),
+                output_tokens=int(row["output_tokens"]),
+                cached=True,
+                raw_finish_reason="CACHE_HIT",
+            )
+
+    def _save_cache(
+        self,
+        *,
+        cache_key: str,
+        prompt: str,
+        response: LLMResponse,
+    ) -> None:
+        if not self._settings.cache_enabled or self._settings.cache_ttl_hours <= 0:
+            return
+        now = time.time()
+        expires_at = now + (self._settings.cache_ttl_hours * 3600)
+        preview = prompt[:160].replace("\n", " ")
+        with contextlib.closing(get_connection(self._settings.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO llm_cache (
+                        cache_key, tier, model, prompt_preview,
+                        response_text, input_tokens, output_tokens,
+                        created_at, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        cache_key,
+                        response.tier,
+                        response.model,
+                        preview,
+                        response.text,
+                        response.input_tokens,
+                        response.output_tokens,
+                        now,
+                        expires_at,
+                    ),
+                )
+
+    def get_quota_status(self, tier: str) -> dict[str, int | str]:
+        """Return persistent daily quota stats for a tier."""
+        tier_cfg = self._settings.get_tier(tier)
+        today = self._today_key()
+        with contextlib.closing(get_connection(self._settings.db_path)) as conn:
+            row = conn.execute(
+                """
+                SELECT request_count, token_count
+                FROM api_usage_daily
+                WHERE usage_date = ? AND tier = ?
+                """,
+                (today, tier_cfg.tier),
+            ).fetchone()
+        used_requests = int(row["request_count"]) if row else 0
+        used_tokens = int(row["token_count"]) if row else 0
+        return {
+            "date": today,
+            "tier": tier_cfg.tier,
+            "model": tier_cfg.model,
+            "used_requests": used_requests,
+            "rpd_limit": tier_cfg.rpd_limit,
+            "remaining_requests": max(0, tier_cfg.rpd_limit - used_requests),
+            "used_tokens": used_tokens,
+        }
+
+    def _is_model_exhausted_today(self, model: str) -> bool:
+        today = self._today_key()
+        with contextlib.closing(get_connection(self._settings.db_path)) as conn:
+            row = conn.execute(
+                """
+                SELECT exhausted_until_reset
+                FROM api_usage_model_daily
+                WHERE usage_date = ? AND model = ?
+                """,
+                (today, model),
+            ).fetchone()
+        return bool(row and int(row["exhausted_until_reset"]) == 1)
+
+    def _mark_model_exhausted_today(self, model: str) -> None:
+        today = self._today_key()
+        with contextlib.closing(get_connection(self._settings.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO api_usage_model_daily (
+                        usage_date, model, request_count, token_count, exhausted_until_reset
+                    ) VALUES (?, ?, 0, 0, 1)
+                    ON CONFLICT(usage_date, model) DO UPDATE SET
+                        exhausted_until_reset = 1
+                    """,
+                    (today, model),
+                )
+
+    def _record_usage(
+        self,
+        tier: str,
+        model_or_tokens: str | int,
+        tokens_used: int | None = None,
+    ) -> None:
+        today = self._today_key()
+        if tokens_used is None and isinstance(model_or_tokens, int):
+            tier_cfg = self._settings.get_tier(tier)
+            model = tier_cfg.model
+            tok = max(0, model_or_tokens)
+        else:
+            model = str(model_or_tokens)
+            tok = max(0, tokens_used if tokens_used is not None else 0)
+        with contextlib.closing(get_connection(self._settings.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO api_usage_daily (usage_date, tier, request_count, token_count)
+                    VALUES (?, ?, 1, ?)
+                    ON CONFLICT(usage_date, tier) DO UPDATE SET
+                        request_count = request_count + 1,
+                        token_count = token_count + excluded.token_count
+                    """,
+                    (today, tier, tok),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO api_usage_model_daily (
+                        usage_date, model, request_count, token_count, exhausted_until_reset
+                    ) VALUES (?, ?, 1, ?, 0)
+                    ON CONFLICT(usage_date, model) DO UPDATE SET
+                        request_count = request_count + 1,
+                        token_count = token_count + excluded.token_count
+                    """,
+                    (today, model, tok),
+                )
+
+    def _prune_window(self, window: deque[tuple[float, int]], now: float) -> None:
+        cutoff = now - self._window_seconds
+        while window and window[0][0] <= cutoff:
+            window.popleft()
+
+    async def _wait_for_slot(
+        self,
+        tier_cfg: ModelTierConfig,
+        model: str,
+        est_tokens: int,
+    ) -> None:
+        window = self._windows.setdefault(model, deque())
+        tpm_limit = effective_tpm_limit(tier_cfg, model)
+        while True:
+            now = time.monotonic()
+            self._prune_window(window, now)
+            used_requests = len(window)
+            used_tokens = sum(tok for _, tok in window)
+
+            rpm_ok = used_requests < max(1, tier_cfg.rpm_limit)
+            tpm_ok = (used_tokens + est_tokens) <= max(est_tokens, tpm_limit)
+
+            if rpm_ok and tpm_ok:
+                window.append((now, est_tokens))
+                return
+
+            oldest_ts = window[0][0] if window else now
+            sleep_for = max(0.05, (oldest_ts + self._window_seconds) - now + 0.05)
+            logger.debug(
+                "Throttling model=%s (tier=%s) for %.2fs (rpm=%d/%d, tpm=%d/%d)",
+                model,
+                tier_cfg.tier,
+                sleep_for,
+                used_requests,
+                tier_cfg.rpm_limit,
+                used_tokens,
+                tpm_limit,
+            )
+            await asyncio.sleep(sleep_for)
+
+    async def generate(
+        self,
+        *,
+        prompt: str,
+        tier: str = "hands",
+        system_instruction: str | None = None,
+        temperature: float | None = 0.3,
+        response_mime_type: str | None = None,
+        use_cache: bool = True,
+    ) -> LLMResponse:
+        """Execute a rate-limited, cached, fallback-aware Gemini/Gemma call."""
+        tier_cfg = self._settings.get_tier(tier)
+        models = tier_cfg.all_models()
+        cache_key = build_cache_key(
+            tier=tier_cfg.tier,
+            model=",".join(models),
+            prompt=prompt,
+            system_instruction=system_instruction,
+            temperature=temperature,
+            response_mime_type=response_mime_type,
+        )
+
+        if self._settings.cache_enabled and use_cache:
+            cached = self._get_cached(cache_key)
+            if cached is not None:
+                logger.debug("Cache hit for tier=%s key=%s", tier_cfg.tier, cache_key[:10])
+                return cached
+
+        est_tokens = estimate_tokens(prompt) + estimate_tokens(system_instruction or "")
+        lock = self._locks[tier_cfg.tier]
+
+        async with lock:
+            if self._settings.cache_enabled and use_cache:
+                cached = self._get_cached(cache_key)
+                if cached is not None:
+                    return cached
+
+            # Preserve strict single-model RPD guard when no fallback chain is configured.
+            if len(models) == 1:
+                quota = self.get_quota_status(tier_cfg.tier)
+                if int(quota["remaining_requests"]) <= 0:
+                    raise QuotaExhaustedError(
+                        f"Daily RPD quota exhausted for tier '{tier_cfg.tier}' "
+                        f"({quota['used_requests']}/{quota['rpd_limit']} on {quota['date']})."
+                    )
+
+            max_attempts = max(1, self._settings.max_retry_attempts)
+            last_error: Exception | None = None
+
+            for idx, model in enumerate(models):
+                has_fallback = idx < len(models) - 1
+                if self._is_model_exhausted_today(model):
+                    logger.info("Skipping exhausted/unavailable model=%s for today.", model)
+                    continue
+
+                for attempt in range(max_attempts):
+                    await self._wait_for_slot(tier_cfg, model, est_tokens)
+
+                    try:
+                        response = await self._client.generate_content(
+                            model=model,
+                            tier=tier_cfg.tier,
+                            prompt=prompt,
+                            system_instruction=system_instruction,
+                            temperature=temperature,
+                            response_mime_type=response_mime_type,
+                        )
+                        total_tokens = response.input_tokens + response.output_tokens
+                        self._record_usage(tier_cfg.tier, model, total_tokens or est_tokens)
+                        if use_cache:
+                            self._save_cache(
+                                cache_key=cache_key,
+                                prompt=prompt,
+                                response=response,
+                            )
+                        return response
+
+                    except GeminiRateLimitError as exc:
+                        last_error = exc
+                        self._record_usage(tier_cfg.tier, model, est_tokens)
+                        if exc.is_daily_limit:
+                            self._mark_model_exhausted_today(model)
+                            logger.warning(
+                                "Daily RPD quota exhausted for model=%s. Fail-fast%s.",
+                                model,
+                                " -> trying fallback model" if has_fallback else "",
+                            )
+                            break
+
+                        if attempt == max_attempts - 1:
+                            if has_fallback:
+                                logger.warning(
+                                    "Rate limit retries exhausted on model=%s -> trying fallback.",
+                                    model,
+                                )
+                            break
+
+                        backoff = max(
+                            exc.retry_after or 0.0,
+                            self._base_backoff_seconds * (2 ** attempt),
+                        )
+                        jitter = random.uniform(0.05, 0.35)
+                        wait_time = backoff + jitter
+                        logger.warning(
+                            "HTTP 429 on model=%s (attempt %d/%d). Sleeping %.2fs.",
+                            model,
+                            attempt + 1,
+                            max_attempts,
+                            wait_time,
+                        )
+                        await asyncio.sleep(wait_time)
+
+                    except GeminiAPIError as exc:
+                        if exc.status_code == 404:
+                            last_error = exc
+                            self._mark_model_exhausted_today(model)
+                            logger.warning(
+                                "Model %s unavailable/restricted (HTTP 404): %s%s.",
+                                model,
+                                exc.message,
+                                " -> trying fallback" if has_fallback else "",
+                            )
+                            break
+
+                        is_transient = exc.status_code >= 500
+                        if not is_transient:
+                            raise
+                        last_error = exc
+                        if attempt == max_attempts - 1:
+                            if has_fallback:
+                                logger.warning(
+                                    "Server 5xx retries exhausted on model=%s -> trying fallback.",
+                                    model,
+                                )
+                            break
+                        wait_time = self._base_backoff_seconds * (2 ** attempt)
+                        await asyncio.sleep(wait_time)
+
+                    except httpx.RequestError as exc:
+                        last_error = exc
+                        if attempt == max_attempts - 1:
+                            if has_fallback:
+                                logger.warning(
+                                    "Network error retries exhausted on model=%s -> trying fallback.",
+                                    model,
+                                )
+                            break
+                        wait_time = self._base_backoff_seconds * (2 ** attempt)
+                        await asyncio.sleep(wait_time)
+
+            if last_error is None or isinstance(last_error, GeminiRateLimitError):
+                raise QuotaExhaustedError(
+                    f"All models exhausted/unavailable for tier '{tier_cfg.tier}': {models}"
+                ) from last_error
+            raise last_error

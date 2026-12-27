@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sam-agent"
+version = "1.0.0"
+description = "Lightweight autonomous multi-agent orchestrator with SQLite ICM semantic graph memory, built for Gemini/Gemma free tier and Termux."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Ipulee" }]
+dependencies = [
+    "httpx>=0.27.0",
+    "python-dotenv>=1.0.0",
+    "rich>=13.7.0",
+    "beautifulsoup4>=4.12.0",
+]
+
+[project.scripts]
+sam = "sam.cli.main:main"
+
+[project.urls]
+Repository = "https://github.com/Ipulee/sam-agent"
+
+[tool.setuptools.packages.find]
+include = ["sam*"]
+
+[tool.setuptools.package-data]
+"sam.web" = ["static/*.html"]

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run SAM resume worker periodically on VPS
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

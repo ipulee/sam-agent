@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sovereign Agentic Memory — Dashboard</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --panel2: #1f2630;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --green: #3fb950;
+    --yellow: #d29922;
+    --red: #f85149;
+    --purple: #bc8cff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 {
+    margin: 0;
+    font-size: 1.02rem;
+    letter-spacing: 0.2px;
+  }
+  .stats-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+    gap: 8px;
+    padding: 12px 16px 0;
+  }
+  .stat {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .stat .label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.3px; }
+  .stat .val { font-size: 1.25rem; font-weight: 700; margin-top: 2px; }
+  nav {
+    display: flex;
+    gap: 6px;
+    padding: 12px 16px;
+    overflow-x: auto;
+  }
+  nav button {
+    background: var(--panel);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 14px;
+    cursor: pointer;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background 0.15s, color 0.15s;
+  }
+  nav button.active {
+    background: var(--accent);
+    color: #0d1117;
+    border-color: var(--accent);
+  }
+  main { padding: 0 16px 28px; }
+  .tab { display: none; }
+  .tab.active { display: block; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+  }
+  .toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  input[type="search"] {
+    flex: 1;
+    min-width: 170px;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 0.92rem;
+  }
+  .btn {
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    cursor: pointer;
+    font-size: 0.84rem;
+    font-weight: 500;
+  }
+  .btn:hover, .btn:active { border-color: var(--accent); }
+  #graph-wrap {
+    position: relative;
+    background: radial-gradient(circle at 50% 45%, #111824 0%, #090d12 100%);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: clamp(380px, 55vh, 520px);
+    touch-action: none;
+  }
+  .graph-controls {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    display: flex;
+    gap: 6px;
+    z-index: 2;
+  }
+  .icon-btn {
+    background: rgba(22, 27, 34, 0.88);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    min-width: 32px;
+    height: 32px;
+    padding: 0 8px;
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 0.85rem;
+  }
+  .icon-btn:active { border-color: var(--accent); }
+  .legend {
+    position: absolute;
+    bottom: 8px;
+    left: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    background: rgba(13, 17, 23, 0.78);
+    border: 1px solid rgba(48, 54, 61, 0.8);
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 0.68rem;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    border: 1px solid var(--border);
+  }
+  .b-COMPLETED { color: var(--green); border-color: var(--green); }
+  .b-RUNNING, .b-PLANNING { color: var(--accent); border-color: var(--accent); }
+  .b-WAITING_QUOTA, .b-AWAITING_APPROVAL { color: var(--yellow); border-color: var(--yellow); }
+  .b-FAILED, .b-CANCELLED { color: var(--red); border-color: var(--red); }
+  .bar-bg {
+    height: 8px;
+    background: var(--panel2);
+    border-radius: 99px;
+    overflow: hidden;
+    margin-top: 6px;
+  }
+  .bar-fill { height: 100%; background: var(--accent); border-radius: 99px; }
+  .muted { color: var(--muted); font-size: 0.84rem; }
+  pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    background: var(--panel2);
+    padding: 10px;
+    border-radius: 8px;
+    font-size: 0.82rem;
+    max-height: 280px;
+    overflow-y: auto;
+  }
+  .triple {
+    font-family: ui-monospace, monospace;
+    font-size: 0.79rem;
+    padding: 6px 8px;
+    background: var(--panel2);
+    border-radius: 6px;
+    margin-bottom: 6px;
+    word-break: break-word;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sovereign Agentic Memory</h1>
+  <button class="btn" id="refreshBtn">Refresh</button>
+</header>
+
+<section class="stats-row" id="statsRow"></section>
+
+<nav>
+  <button class="active" data-tab="graph">Graph ICM</button>
+  <button data-tab="tasks">Tasks</button>
+  <button data-tab="memory">Memory Search</button>
+  <button data-tab="quota">Quota</button>
+</nav>
+
+<main>
+  <section id="tab-graph" class="tab active">
+    <div class="toolbar">
+      <input type="search" id="graphFilter" placeholder="Highlight entity (mis. SQLite)..." />
+      <button class="btn" id="resetLayoutBtn">Rapikan</button>
+    </div>
+    <div id="graph-wrap">
+      <div class="graph-controls">
+        <button class="icon-btn" id="zoomInBtn" title="Zoom In">+</button>
+        <button class="icon-btn" id="zoomOutBtn" title="Zoom Out">−</button>
+        <button class="icon-btn" id="fitBtn" title="Fit All Nodes">Fit</button>
+      </div>
+      <canvas id="graphCanvas"></canvas>
+      <div class="legend">
+        <span><i class="dot" style="background:#58a6ff"></i>Project</span>
+        <span><i class="dot" style="background:#3fb950"></i>Tool</span>
+        <span><i class="dot" style="background:#bc8cff"></i>Concept</span>
+        <span><i class="dot" style="background:#f85149"></i>Constraint</span>
+        <span><i class="dot" style="background:#d29922"></i>Platform</span>
+      </div>
+    </div>
+    <div id="nodeInspector" class="card" style="margin-top:10px;">
+      <span class="muted">Tap node untuk detail • Drag node untuk geser • Drag area kosong untuk pan.</span>
+    </div>
+  </section>
+
+  <section id="tab-tasks" class="tab">
+    <div id="tasksList"></div>
+    <div id="taskDetail"></div>
+  </section>
+
+  <section id="tab-memory" class="tab">
+    <div class="toolbar">
+      <input type="search" id="memQuery" placeholder="Cari memori 2-hop (mis. SQLite WAL)..." />
+      <button class="btn" id="memSearchBtn">Cari</button>
+    </div>
+    <div id="memResults"></div>
+  </section>
+
+  <section id="tab-quota" class="tab">
+    <div id="quotaContent"></div>
+  </section>
+</main>
+
+<script>
+const TYPE_COLORS = {
+  project: "#58a6ff",
+  tool: "#3fb950",
+  concept: "#bc8cff",
+  constraint: "#f85149",
+  platform: "#d29922",
+  fact: "#79c0ff",
+  person: "#ff7b72",
+  organization: "#ffa657"
+};
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+async function getJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+document.querySelectorAll("nav button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+    if (btn.dataset.tab === "graph") {
+      resizeCanvas();
+      fitToView();
+      renderGraph();
+    }
+  });
+});
+
+async function loadOverview() {
+  const data = await getJson("/api/overview");
+  const m = data.memory;
+  const stats = [
+    ["Entities", m.entities],
+    ["Relations", m.relations],
+    ["Notes", m.knowledge_items],
+    ["Vectors", m.embeddings ?? 0],
+    ["Tasks", data.tasks_total],
+    ["Resumable", data.tasks_resumable]
+  ];
+  document.getElementById("statsRow").innerHTML = stats.map(
+    ([label, val]) => `<div class="stat"><div class="label">${esc(label)}</div><div class="val">${esc(val)}</div></div>`
+  ).join("");
+  renderQuota(data.quota);
+}
+
+function renderQuota(q) {
+  const tierHtml = (q.tiers || []).map(t => {
+    const pct = t.rpd_limit > 0 ? Math.min(100, Math.round((t.used_requests / t.rpd_limit) * 100)) : 0;
+    return `
+      <div class="card">
+        <strong>${esc(t.tier.toUpperCase())}</strong> — <span class="muted">${esc(t.model)}</span>
+        <div class="muted" style="margin-top:4px;">Used: ${t.used_requests} / ${t.rpd_limit} (Remaining: ${t.remaining_requests}) • Tokens: ${t.used_tokens}</div>
+        <div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div>
+        ${t.fallbacks?.length ? `<div class="muted" style="margin-top:6px;">Fallbacks: ${esc(t.fallbacks.join(" → "))}</div>` : ""}
+      </div>`;
+  }).join("");
+
+  const modelRows = (q.models || []).map(m => `
+    <div class="triple">
+      <strong>${esc(m.model)}</strong> — ${m.request_count} req • ${m.token_count} tok
+      ${m.exhausted_until_reset ? `<span class="badge b-FAILED" style="margin-left:6px;">EXHAUSTED</span>` : ""}
+    </div>`).join("");
+
+  document.getElementById("quotaContent").innerHTML = `
+    <div class="muted" style="margin-bottom:8px;">Quota date: ${esc(q.date)}</div>
+    ${tierHtml}
+    <div class="card">
+      <strong>Per-Model Usage Today</strong>
+      <div style="margin-top:8px;">${modelRows || `<span class="muted">Belum ada pemakaian tercatat hari ini.</span>`}</div>
+    </div>`;
+}
+
+async function loadTasks() {
+  const data = await getJson("/api/tasks");
+  const list = data.tasks || [];
+  if (!list.length) {
+    document.getElementById("tasksList").innerHTML = `<div class="card muted">Belum ada task tercatat.</div>`;
+    return;
+  }
+  document.getElementById("tasksList").innerHTML = list.map(t => {
+    const pct = t.progress.total > 0 ? Math.round((t.progress.completed / t.progress.total) * 100) : 0;
+    return `
+      <div class="card" style="cursor:pointer;" onclick="loadTaskDetail('${esc(t.id)}')">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;">
+          <strong>${esc(t.id)}</strong>
+          <span class="badge b-${esc(t.status)}">${esc(t.status)}</span>
+        </div>
+        <div style="margin-top:6px;">${esc(t.goal)}</div>
+        <div class="muted" style="margin-top:4px;">Steps: ${t.progress.completed}/${t.progress.total}</div>
+        <div class="bar-bg"><div class="bar-fill" style="width:${pct}%"></div></div>
+      </div>`;
+  }).join("");
+}
+
+window.loadTaskDetail = async function(id) {
+  const d = await getJson("/api/tasks/" + encodeURIComponent(id));
+  const subs = (d.subtasks || []).map(s => `
+    <div class="triple">
+      <strong>#${s.seq} [${esc(s.worker_type)}] ${esc(s.title)}</strong>
+      <span class="badge b-${esc(s.status)}" style="margin-left:6px;">${esc(s.status)}</span>
+    </div>`).join("");
+  document.getElementById("taskDetail").innerHTML = `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>Detail: ${esc(d.id)}</strong>
+        <span class="badge b-${esc(d.status)}">${esc(d.status)}</span>
+      </div>
+      <p>${esc(d.goal)}</p>
+      ${d.plan_summary ? `<div class="muted" style="margin-bottom:8px;">Plan: ${esc(d.plan_summary)}</div>` : ""}
+      ${subs}
+      ${d.error_message ? `<pre style="border:1px solid var(--red);">${esc(d.error_message)}</pre>` : ""}
+      ${d.final_output ? `<strong>Final Output</strong><pre>${esc(d.final_output)}</pre>` : ""}
+    </div>`;
+  document.getElementById("taskDetail").scrollIntoView({ behavior: "smooth" });
+};
+
+async function runMemorySearch() {
+  const q = document.getElementById("memQuery").value.trim();
+  const data = await getJson("/api/memory" + (q ? "?q=" + encodeURIComponent(q) : ""));
+  const triples = (data.triples || []).map(t => `
+    <div class="triple">[${esc(t.source)}] --(${esc(t.relation)})--> [${esc(t.target)}]${t.evidence ? ` <span class="muted">| ${esc(t.evidence)}</span>` : ""}</div>
+  `).join("");
+  const notes = (data.knowledge || []).map(k => `
+    <div class="card"><strong>${esc(k.topic)}</strong><div style="margin-top:4px;">${esc(k.content)}</div></div>
+  `).join("");
+  const ents = (data.entities || []).map(e => `
+    <div class="triple"><strong>${esc(e.name)}</strong> [${esc(e.type)}] conf=${Number(e.confidence).toFixed(2)} • ${e.mentions}x ${e.description ? `<span class="muted">— ${esc(e.description)}</span>` : ""}</div>
+  `).join("");
+  document.getElementById("memResults").innerHTML =
+    (triples ? `<div class="card"><strong>Relations</strong><div style="margin-top:8px;">${triples}</div></div>` : "") +
+    (notes || "") +
+    `<div class="card"><strong>Entities</strong><div style="margin-top:8px;">${ents || `<span class="muted">Tidak ada hasil.</span>`}</div></div>`;
+}
+document.getElementById("memSearchBtn").addEventListener("click", runMemorySearch);
+document.getElementById("memQuery").addEventListener("keydown", e => { if (e.key === "Enter") runMemorySearch(); });
+
+const canvas = document.getElementById("graphCanvas");
+const ctx = canvas.getContext("2d");
+let viewW = 360;
+let viewH = 420;
+let gNodes = [];
+let gEdges = [];
+let selectedNode = null;
+let draggingNode = null;
+let panning = false;
+let lastPan = { x: 0, y: 0 };
+let cam = { x: 0, y: 0, scale: 1 };
+let alpha = 0; // Cooling factor (prevents jitter and saves mobile battery!)
+let animId = null;
+
+function resizeCanvas() {
+  const rect = canvas.getBoundingClientRect();
+  viewW = Math.max(280, rect.width || 360);
+  viewH = Math.max(320, rect.height || 420);
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = viewW * dpr;
+  canvas.height = viewH * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", () => { resizeCanvas(); fitToView(); renderGraph(); });
+
+function wrapLabel(text, maxCharsPerLine = 16, maxLines = 2) {
+  const words = String(text || "").split(/\s+/);
+  const lines = [];
+  let cur = "";
+  for (const w of words) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (next.length <= maxCharsPerLine) {
+      cur = next;
+    } else {
+      if (cur) lines.push(cur);
+      cur = w.length > maxCharsPerLine ? w.slice(0, maxCharsPerLine - 1) + "…" : w;
+      if (lines.length === maxLines - 1) break;
+    }
+  }
+  if (cur && lines.length < maxLines) lines.push(cur);
+  if (lines.length === maxLines && words.join(" ").length > lines.join(" ").length + 1) {
+    const last = lines[maxLines - 1];
+    lines[maxLines - 1] = last.length > maxCharsPerLine - 1 ? last.slice(0, maxCharsPerLine - 2) + "…" : last + "…";
+  }
+  return lines;
+}
+
+function seedAndSettle() {
+  const count = Math.max(1, gNodes.length);
+  gNodes.forEach((n, i) => {
+    const ring = n.degree > 0 ? 0.24 : 0.36;
+    const angle = (i / count) * Math.PI * 2;
+    const rad = Math.min(viewW, viewH) * ring;
+    n.x = Math.cos(angle) * rad;
+    n.y = Math.sin(angle) * rad;
+    n.vx = 0;
+    n.vy = 0;
+  });
+  alpha = 1.0;
+  for (let i = 0; i < 90; i++) stepPhysics();
+  fitToView();
+  startLoop();
+}
+
+function stepPhysics() {
+  if (alpha < 0.012) {
+    alpha = 0;
+    return false;
+  }
+  for (let i = 0; i < gNodes.length; i++) {
+    const a = gNodes[i];
+    const grav = a.degree > 0 ? 0.018 : 0.028;
+    a.vx += -a.x * grav * alpha;
+    a.vy += -a.y * grav * alpha;
+
+    for (let j = i + 1; j < gNodes.length; j++) {
+      const b = gNodes[j];
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      const distSq = dx * dx + dy * dy + 24;
+      const minDist = 78;
+      if (distSq < 26000) {
+        const dist = Math.sqrt(distSq);
+        const f = (dist < minDist ? 580 : 180) / distSq * alpha;
+        const fx = dx * f;
+        const fy = dy * f;
+        a.vx += fx; a.vy += fy;
+        b.vx -= fx; b.vy -= fy;
+      }
+    }
+  }
+  for (const e of gEdges) {
+    const dx = e.t.x - e.s.x;
+    const dy = e.t.y - e.s.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const target = 105;
+    const f = (dist - target) * 0.032 * alpha;
+    const fx = (dx / dist) * f;
+    const fy = (dy / dist) * f;
+    e.s.vx += fx; e.s.vy += fy;
+    e.t.vx -= fx; e.t.vy -= fy;
+  }
+  let moved = false;
+  for (const n of gNodes) {
+    if (n === draggingNode) {
+      n.vx = 0; n.vy = 0;
+      continue;
+    }
+    n.vx *= 0.68;
+    n.vy *= 0.68;
+    if (Math.abs(n.vx) < 0.06) n.vx = 0;
+    if (Math.abs(n.vy) < 0.06) n.vy = 0;
+    if (n.vx !== 0 || n.vy !== 0) moved = true;
+    n.x += n.vx;
+    n.y += n.vy;
+  }
+  alpha *= 0.94;
+  return moved || alpha >= 0.012;
+}
+
+function fitToView() {
+  if (!gNodes.length) {
+    cam = { x: viewW / 2, y: viewH / 2, scale: 1 };
+    return;
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const n of gNodes) {
+    minX = Math.min(minX, n.x);
+    maxX = Math.max(maxX, n.x);
+    minY = Math.min(minY, n.y);
+    maxY = Math.max(maxY, n.y);
+  }
+  const padX = 56, padTop = 36, padBottom = 60;
+  const contentW = Math.max(120, maxX - minX);
+  const contentH = Math.max(120, maxY - minY);
+  const scaleX = (viewW - padX * 2) / contentW;
+  const scaleY = (viewH - padTop - padBottom) / contentH;
+  cam.scale = Math.max(0.45, Math.min(1.45, Math.min(scaleX, scaleY)));
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  cam.x = viewW / 2 - cx * cam.scale;
+  cam.y = (viewH - padBottom + padTop) / 2 - cy * cam.scale;
+}
+
+function drawArrow(sx, sy, tx, ty, targetRadius, color, width) {
+  const angle = Math.atan2(ty - sy, tx - sx);
+  const ex = tx - Math.cos(angle) * (targetRadius + 3);
+  const ey = ty - Math.sin(angle) * (targetRadius + 3);
+  const headLen = 7;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(ex, ey);
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - headLen * Math.cos(angle - Math.PI / 6), ey - headLen * Math.sin(angle - Math.PI / 6));
+  ctx.lineTo(ex - headLen * Math.cos(angle + Math.PI / 6), ey - headLen * Math.sin(angle + Math.PI / 6));
+  ctx.closePath();
+  ctx.fill();
+}
+
+function renderGraph() {
+  const filter = document.getElementById("graphFilter").value.trim().toLowerCase();
+  ctx.clearRect(0, 0, viewW, viewH);
+
+  if (!gNodes.length) {
+    ctx.fillStyle = "#8b949e";
+    ctx.font = "14px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Graf ICM masih kosong. Jalankan task di CLI dulu!", viewW / 2, viewH / 2);
+    return;
+  }
+
+  ctx.save();
+  ctx.translate(cam.x, cam.y);
+  ctx.scale(cam.scale, cam.scale);
+
+  for (const e of gEdges) {
+    const hot = selectedNode && (e.s.id === selectedNode.id || e.t.id === selectedNode.id);
+    const dim = filter && !(
+      e.s.name.toLowerCase().includes(filter) || e.t.name.toLowerCase().includes(filter)
+    );
+    ctx.globalAlpha = dim && !hot ? 0.16 : 1;
+    drawArrow(
+      e.s.x, e.s.y, e.t.x, e.t.y, e.t.radius,
+      hot ? "#58a6ff" : "#55606e",
+      hot ? 2.1 : 1.3
+    );
+    if (hot) {
+      const mx = (e.s.x + e.t.x) / 2;
+      const my = (e.s.y + e.t.y) / 2;
+      ctx.font = "600 9.5px system-ui, sans-serif";
+      const tw = ctx.measureText(e.relation).width + 8;
+      ctx.fillStyle = "rgba(13, 17, 23, 0.9)";
+      ctx.fillRect(mx - tw / 2, my - 7, tw, 14);
+      ctx.fillStyle = "#79c0ff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(e.relation, mx, my);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  for (const n of gNodes) {
+    const match = !filter || n.name.toLowerCase().includes(filter) || (n.description || "").toLowerCase().includes(filter);
+    const isSel = selectedNode && n.id === selectedNode.id;
+    const isNeighbor = selectedNode && gEdges.some(
+      e => (e.s.id === selectedNode.id && e.t.id === n.id) || (e.t.id === selectedNode.id && e.s.id === n.id)
+    );
+    const alphaNode = !match ? 0.2 : (selectedNode && !isSel && !isNeighbor ? 0.45 : 1);
+    ctx.globalAlpha = alphaNode;
+
+    if (isSel) {
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.radius + 5, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(88, 166, 255, 0.25)";
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, n.radius, 0, Math.PI * 2);
+    ctx.fillStyle = TYPE_COLORS[n.type] || "#8b949e";
+    ctx.fill();
+    ctx.strokeStyle = isSel ? "#ffffff" : "rgba(13, 17, 23, 0.85)";
+    ctx.lineWidth = isSel ? 2.2 : 1.5;
+    ctx.stroke();
+
+    ctx.fillStyle = "#e6edf3";
+    ctx.font = isSel ? "600 10.5px system-ui, sans-serif" : "10px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    n.lines.forEach((line, idx) => {
+      ctx.fillText(line, n.x, n.y + n.radius + 4 + idx * 11.5);
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  ctx.restore();
+}
+
+function startLoop() {
+  if (animId !== null) return;
+  function frame() {
+    const keepGoing = stepPhysics();
+    renderGraph();
+    if (keepGoing || draggingNode) {
+      animId = requestAnimationFrame(frame);
+    } else {
+      animId = null;
+    }
+  }
+  animId = requestAnimationFrame(frame);
+}
+
+async function loadGraph() {
+  const data = await getJson("/api/graph");
+  const nodeMap = {};
+  gNodes = (data.nodes || []).map(n => {
+    const obj = {
+      ...n,
+      x: 0, y: 0, vx: 0, vy: 0, degree: 0,
+      radius: Math.min(18, 9 + Math.sqrt(n.mentions || 1) * 2.6),
+      lines: wrapLabel(n.name, 16, 2)
+    };
+    nodeMap[n.id] = obj;
+    return obj;
+  });
+  gEdges = (data.edges || [])
+    .filter(e => nodeMap[e.source] && nodeMap[e.target])
+    .map(e => {
+      nodeMap[e.source].degree += 1;
+      nodeMap[e.target].degree += 1;
+      return { ...e, s: nodeMap[e.source], t: nodeMap[e.target] };
+    });
+  resizeCanvas();
+  seedAndSettle();
+}
+
+function screenToWorld(ev) {
+  const rect = canvas.getBoundingClientRect();
+  const sx = ev.clientX - rect.left;
+  const sy = ev.clientY - rect.top;
+  return {
+    sx, sy,
+    x: (sx - cam.x) / cam.scale,
+    y: (sy - cam.y) / cam.scale
+  };
+}
+
+function findNode(wx, wy) {
+  for (let i = gNodes.length - 1; i >= 0; i--) {
+    const n = gNodes[i];
+    if (Math.hypot(n.x - wx, n.y - wy) <= Math.max(20, n.radius + 8)) return n;
+  }
+  return null;
+}
+
+function showInspector(n) {
+  if (!n) {
+    document.getElementById("nodeInspector").innerHTML =
+      `<span class="muted">Tap node untuk detail • Drag node untuk geser • Drag area kosong untuk pan.</span>`;
+    return;
+  }
+  const color = TYPE_COLORS[n.type] || "#8b949e";
+  const rels = gEdges
+    .filter(e => e.s.id === n.id || e.t.id === n.id)
+    .map(e => `<div class="triple">[${esc(e.s.name)}] --(${esc(e.relation)})--> [${esc(e.t.name)}]</div>`)
+    .join("");
+  document.getElementById("nodeInspector").innerHTML = `
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;">
+      <i class="dot" style="background:${color};width:10px;height:10px;"></i>
+      <strong>${esc(n.name)}</strong>
+      <span class="badge">${esc(n.type)}</span>
+      <span class="muted">conf=${Number(n.confidence).toFixed(2)} • ${n.mentions}x</span>
+    </div>
+    ${n.description ? `<p style="margin:6px 0;">${esc(n.description)}</p>` : ""}
+    ${rels || `<div class="muted" style="margin-top:6px;">Belum ada relasi terhubung.</div>`}`;
+}
+
+canvas.addEventListener("pointerdown", ev => {
+  const p = screenToWorld(ev);
+  const hit = findNode(p.x, p.y);
+  canvas.setPointerCapture(ev.pointerId);
+  if (hit) {
+    draggingNode = hit;
+    selectedNode = hit;
+    showInspector(hit);
+    renderGraph();
+  } else {
+    panning = true;
+    lastPan = { x: p.sx, y: p.sy };
+    if (selectedNode) {
+      selectedNode = null;
+      showInspector(null);
+      renderGraph();
+    }
+  }
+});
+
+canvas.addEventListener("pointermove", ev => {
+  const p = screenToWorld(ev);
+  if (draggingNode) {
+    draggingNode.x = p.x;
+    draggingNode.y = p.y;
+    renderGraph();
+  } else if (panning) {
+    cam.x += p.sx - lastPan.x;
+    cam.y += p.sy - lastPan.y;
+    lastPan = { x: p.sx, y: p.sy };
+    renderGraph();
+  }
+});
+
+canvas.addEventListener("pointerup", () => {
+  draggingNode = null;
+  panning = false;
+});
+
+function zoomBy(factor) {
+  const cx = viewW / 2;
+  const cy = viewH / 2;
+  const next = Math.max(0.4, Math.min(2.6, cam.scale * factor));
+  const ratio = next / cam.scale;
+  cam.x = cx - (cx - cam.x) * ratio;
+  cam.y = cy - (cy - cam.y) * ratio;
+  cam.scale = next;
+  renderGraph();
+}
+document.getElementById("zoomInBtn").addEventListener("click", () => zoomBy(1.22));
+document.getElementById("zoomOutBtn").addEventListener("click", () => zoomBy(0.82));
+document.getElementById("fitBtn").addEventListener("click", () => { fitToView(); renderGraph(); });
+document.getElementById("resetLayoutBtn").addEventListener("click", seedAndSettle);
+document.getElementById("graphFilter").addEventListener("input", renderGraph);
+
+async function refreshAll() {
+  await Promise.all([loadOverview(), loadTasks(), loadGraph(), runMemorySearch()]);
+}
+document.getElementById("refreshBtn").addEventListener("click", refreshAll);
+refreshAll().catch(err => console.error(err));
+</script>
+</body>
+</html>
