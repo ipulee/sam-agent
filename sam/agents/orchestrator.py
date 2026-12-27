@@ -385,6 +385,7 @@ class Orchestrator:
                     task_id=task.id,
                     goal=task.goal,
                     final_output=final_output,
+                    prior_memory=memory_context,
                 )
                 self._state.log_event(
                     task.id,

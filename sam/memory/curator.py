@@ -50,6 +50,7 @@ Rules:
 - Keep it high-signal and deduplicated (max 8 entities, 10 relations, 4 knowledge items).
 - Only extract facts actually supported by the provided task output.
 - Prefer connecting new entities to existing core entities in the text with meaningful relations so the graph avoids isolated orphan nodes.
+- If new facts clearly update or contradict prior memory context, express that explicitly using relation "SUPERSEDES" (updated version replaces older info) or "CONTRADICTS" (conflicting claims).
 - Do not create self-loop relations where source equals target.
 - Preserve source URLs when present.
 """
@@ -90,13 +91,20 @@ class MemoryCurator:
         goal: str,
         final_output: str,
         source_urls: list[str] | None = None,
+        prior_memory: str = "",
     ) -> dict[str, int]:
         """Extract and store entities, relations, and knowledge notes for a task."""
         detected_urls = list(source_urls or extract_urls(final_output))
         url_block = "\n".join(f"- {u}" for u in detected_urls) if detected_urls else "(None)"
 
+        prior_block = (
+            f"Prior Memory Context (check for SUPERSEDES/CONTRADICTS):\n{prior_memory.strip()[:1600]}\n\n"
+            if prior_memory.strip()
+            else ""
+        )
         prompt = (
             f"Goal:\n{goal.strip()}\n\n"
+            f"{prior_block}"
             f"Completed Output:\n{final_output.strip()[:6000]}\n\n"
             f"Detected Source URLs:\n{url_block}\n\n"
             "Extract the high-signal ICM semantic graph JSON."

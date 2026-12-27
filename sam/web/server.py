@@ -192,8 +192,8 @@ def _make_handler(settings: Settings) -> type[BaseHTTPRequestHandler]:
                 self._send_json(
                     {
                         "memory": store.get_stats(),
-                        "tasks_total": len(state.list_tasks(limit=200)),
-                        "tasks_resumable": len(state.list_resumable_tasks(limit=200)),
+                        "tasks_total": state.count_tasks(),
+                        "tasks_resumable": state.count_resumable_tasks(),
                         "quota": _collect_quota(settings),
                     }
                 )

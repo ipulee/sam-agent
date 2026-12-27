@@ -220,6 +220,22 @@ class StateManager:
         """Return tasks that have not reached a terminal state."""
         return self.list_tasks(statuses=list(RESUMABLE_TASK_STATUSES), limit=limit)
 
+    def count_tasks(self) -> int:
+        """Return total number of recorded tasks via SQL COUNT(*) (RAM-safe)."""
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])
+
+    def count_resumable_tasks(self) -> int:
+        """Return count of non-terminal tasks via SQL COUNT(*) (RAM-safe)."""
+        placeholders = ",".join("?" for _ in RESUMABLE_TASK_STATUSES)
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            return int(
+                conn.execute(
+                    f"SELECT COUNT(*) FROM tasks WHERE status IN ({placeholders})",
+                    [s.value for s in RESUMABLE_TASK_STATUSES],
+                ).fetchone()[0]
+            )
+
     def update_task_status(
         self,
         task_id: str,

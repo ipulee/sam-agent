@@ -286,17 +286,24 @@ class ICMStore:
                     merged_desc = clean_desc if len(clean_desc) >= len(old_desc) else old_desc
                     old_conf = float(existing["confidence"])
                     merged_conf = max(old_conf, conf) if conf >= old_conf else round((old_conf + conf) / 2.0, 3)
+                    old_type = str(existing["entity_type"] or "concept")
+                    merged_type = (
+                        clean_type
+                        if (clean_type != "concept" and (old_type == "concept" or conf >= old_conf))
+                        else old_type
+                    )
                     conn.execute(
                         """
                         UPDATE icm_entities
-                        SET description = ?,
+                        SET entity_type = ?,
+                            description = ?,
                             confidence = ?,
                             mention_count = mention_count + 1,
                             source_task_id = COALESCE(?, source_task_id),
                             updated_at = ?
                         WHERE id = ?
                         """,
-                        (merged_desc, merged_conf, source_task_id, now, ent_id),
+                        (merged_type, merged_desc, merged_conf, source_task_id, now, ent_id),
                     )
                 row = conn.execute(
                     "SELECT * FROM icm_entities WHERE id = ?",
@@ -434,16 +441,27 @@ class ICMStore:
         return _row_to_knowledge(row)
 
     def search_entities(self, query: str, *, limit: int = 8) -> list[EntityRecord]:
-        """Find entities whose name or description matches query tokens."""
+        """Find entities matching query tokens (word-bounded for short tokens like 'ai')."""
         tokens = extract_query_tokens(query)
         if not tokens:
             return []
-        clauses = " OR ".join("(normalized_name LIKE ? OR lower(description) LIKE ?)" for _ in tokens)
+        clause_parts: list[str] = []
         params: list[object] = []
         for tok in tokens:
-            pattern = f"%{tok}%"
-            params.extend([pattern, pattern])
+            if len(tok) <= 2:
+                # Avoid false positives such as 'ai' matching 'domain' or 'main'.
+                clause_parts.append(
+                    "(normalized_name = ? "
+                    "OR (' ' || normalized_name || ' ') LIKE ? "
+                    "OR (' ' || lower(description) || ' ') LIKE ?)"
+                )
+                params.extend([tok, f"% {tok} %", f"% {tok} %"])
+            else:
+                clause_parts.append("(normalized_name LIKE ? OR lower(description) LIKE ?)")
+                pattern = f"%{tok}%"
+                params.extend([pattern, pattern])
         params.append(limit)
+        clauses = " OR ".join(clause_parts)
         with contextlib.closing(get_connection(self._db_path)) as conn:
             rows = conn.execute(
                 f"""
@@ -872,6 +890,159 @@ class ICMStore:
             "nodes": nodes,
             "edges": edges,
             "stats": self.get_stats(),
+        }
+
+    def delete_entity(self, name_or_id: str) -> dict[str, int]:
+        """Delete one entity by ID or normalized name, cascading its relations and embedding."""
+        target = name_or_id.strip()
+        if not target:
+            return {"deleted_entities": 0, "deleted_relations": 0, "deleted_embeddings": 0}
+        norm = normalize_entity_name(target)
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            with conn:
+                row = conn.execute(
+                    "SELECT id FROM icm_entities WHERE id = ? OR normalized_name = ?",
+                    (target, norm),
+                ).fetchone()
+                if row is None:
+                    return {"deleted_entities": 0, "deleted_relations": 0, "deleted_embeddings": 0}
+                ent_id = str(row["id"])
+                rel_count = int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM icm_relations WHERE source_id = ? OR target_id = ?",
+                        (ent_id, ent_id),
+                    ).fetchone()[0]
+                )
+                emb_cursor = conn.execute(
+                    "DELETE FROM icm_embeddings WHERE item_id = ? AND item_type = 'entity'",
+                    (ent_id,),
+                )
+                conn.execute("DELETE FROM icm_entities WHERE id = ?", (ent_id,))
+        return {
+            "deleted_entities": 1,
+            "deleted_relations": rel_count,
+            "deleted_embeddings": emb_cursor.rowcount,
+        }
+
+    def delete_knowledge(self, item_id: str) -> bool:
+        """Delete one knowledge note from main table, FTS5 index, and embeddings."""
+        target = item_id.strip()
+        if not target:
+            return False
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            with conn:
+                cursor = conn.execute("DELETE FROM icm_knowledge WHERE id = ?", (target,))
+                if cursor.rowcount == 0:
+                    return False
+                conn.execute("DELETE FROM icm_knowledge_fts WHERE item_id = ?", (target,))
+                conn.execute(
+                    "DELETE FROM icm_embeddings WHERE item_id = ? AND item_type = 'knowledge'",
+                    (target,),
+                )
+        return True
+
+    def reset_all_memory(self) -> dict[str, int]:
+        """Wipe all ICM memory tables atomically while keeping tasks, logs, and quota ledger intact."""
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            with conn:
+                relations = int(conn.execute("SELECT COUNT(*) FROM icm_relations").fetchone()[0])
+                entities = int(conn.execute("SELECT COUNT(*) FROM icm_entities").fetchone()[0])
+                knowledge = int(conn.execute("SELECT COUNT(*) FROM icm_knowledge").fetchone()[0])
+                embeddings = int(conn.execute("SELECT COUNT(*) FROM icm_embeddings").fetchone()[0])
+                conn.execute("DELETE FROM icm_relations")
+                conn.execute("DELETE FROM icm_entities")
+                conn.execute("DELETE FROM icm_knowledge_fts")
+                conn.execute("DELETE FROM icm_knowledge")
+                conn.execute("DELETE FROM icm_embeddings")
+        return {
+            "entities": entities,
+            "relations": relations,
+            "knowledge_items": knowledge,
+            "embeddings": embeddings,
+        }
+
+    def export_obsidian_vault(self, output_dir: Path | str = "exports/obsidian") -> dict[str, int]:
+        """Export the ICM semantic graph into linked Markdown notes (`[[Wikilinks]]`)."""
+        dest = Path(output_dir)
+        dest.mkdir(parents=True, exist_ok=True)
+        entities = self.list_entities(limit=5000)
+
+        def _safe_filename(name: str) -> str:
+            cleaned = re.sub(r'[\\/:*?"<>|]+', "_", name.strip()).strip(" .")
+            return cleaned[:80] or "entity"
+
+        name_by_id = {e.id: e.name for e in entities}
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            rel_rows = conn.execute("SELECT * FROM icm_relations ORDER BY confidence DESC").fetchall()
+            knw_rows = conn.execute("SELECT * FROM icm_knowledge ORDER BY updated_at DESC").fetchall()
+
+        outgoing: dict[str, list[tuple[str, str, str]]] = {}
+        incoming: dict[str, list[tuple[str, str, str]]] = {}
+        for r in rel_rows:
+            sid = str(r["source_id"])
+            tid = str(r["target_id"])
+            if sid not in name_by_id or tid not in name_by_id:
+                continue
+            rel = str(r["relation_type"])
+            ev = str(r["evidence"] or "")
+            outgoing.setdefault(sid, []).append((rel, name_by_id[tid], ev))
+            incoming.setdefault(tid, []).append((name_by_id[sid], rel, ev))
+
+        for ent in entities:
+            file_path = dest / f"{_safe_filename(ent.name)}.md"
+            lines = [
+                "---",
+                f"id: {ent.id}",
+                f"type: {ent.entity_type}",
+                f"confidence: {ent.confidence:.2f}",
+                f"mentions: {ent.mention_count}",
+                "---",
+                "",
+                f"# {ent.name}",
+                "",
+                ent.description or "_No description yet._",
+                "",
+            ]
+            out_rels = outgoing.get(ent.id, [])
+            in_rels = incoming.get(ent.id, [])
+            if out_rels or in_rels:
+                lines.append("## Relations")
+                lines.append("")
+                for rel, tgt_name, ev in out_rels:
+                    suffix = f" — {ev}" if ev else ""
+                    lines.append(f"- **{rel}** → [[{_safe_filename(tgt_name)}|{tgt_name}]]{suffix}")
+                for src_name, rel, ev in in_rels:
+                    suffix = f" — {ev}" if ev else ""
+                    lines.append(f"- [[{_safe_filename(src_name)}|{src_name}]] → **{rel}**{suffix}")
+                lines.append("")
+            file_path.write_text("\n".join(lines), encoding="utf-8")
+
+        index_lines = [
+            "# SAM ICM Knowledge Vault",
+            "",
+            f"- Entities: {len(entities)}",
+            f"- Relations: {len(rel_rows)}",
+            f"- Knowledge Notes: {len(knw_rows)}",
+            "",
+            "## Entities",
+            "",
+        ]
+        for ent in entities:
+            index_lines.append(
+                f"- [[{_safe_filename(ent.name)}|{ent.name}]] (`{ent.entity_type}`, conf={ent.confidence:.2f})"
+            )
+        if knw_rows:
+            index_lines.extend(["", "## Knowledge Notes", ""])
+            for k in knw_rows:
+                item = _row_to_knowledge(k)
+                urls = f" — {', '.join(item.source_urls[:2])}" if item.source_urls else ""
+                index_lines.append(f"### {item.topic}\n\n{item.content}{urls}\n")
+
+        (dest / "INDEX.md").write_text("\n".join(index_lines), encoding="utf-8")
+        return {
+            "entities_exported": len(entities),
+            "relations_exported": len(rel_rows),
+            "knowledge_exported": len(knw_rows),
         }
 
     def get_stats(self) -> dict[str, int]:
