@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from sam.agents.json_utils import extract_json_object
 from sam.core.rate_limiter import RateLimitManager
+from sam.memory.curator import extract_urls
 
 CRITIC_SYSTEM_INSTRUCTION = """You are the Critic / Verifier Agent of Sovereign Agentic Memory (SAM).
 Your job is to verify a draft final answer against the user's goal and the actual worker evidence
@@ -59,14 +60,19 @@ class CriticAgent:
     ) -> CritiqueResult:
         """Review `draft_output` against `worker_evidence` in a single hands-tier call."""
         # Keep evidence compact so Gemma 4's 16K TPM cap stays comfortable.
+        # Extract ALL valid URLs BEFORE truncating evidence so Critic never flags real URLs as invented.
+        valid_urls = extract_urls(worker_evidence, max_urls=30)
+        urls_block = "\n".join(f"- {u}" for u in valid_urls) if valid_urls else "(None)"
         compact_evidence = worker_evidence.strip()[:4500]
         compact_draft = draft_output.strip()[:4500]
 
         prompt = (
             f"User Goal:\n{goal.strip()}\n\n"
+            f"Known Valid URLs (extracted from full worker evidence):\n{urls_block}\n\n"
             f"Worker Evidence:\n{compact_evidence or '(None)'}\n\n"
             f"Draft Final Output:\n{compact_draft}\n\n"
-            "Verify grounding, URL accuracy, and goal completeness. Return strict JSON."
+            "Verify grounding, URL accuracy (using Known Valid URLs above), and goal completeness. "
+            "Return strict JSON."
         )
         response = await self._rate_limiter.generate(
             prompt=prompt,

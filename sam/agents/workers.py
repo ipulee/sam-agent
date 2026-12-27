@@ -10,7 +10,12 @@ import httpx
 
 from sam.core.rate_limiter import RateLimitManager
 from sam.core.state_manager import SubtaskRecord
-from sam.tools.search import DuckDuckGoHtmlSearchProvider, SearchProvider
+from sam.tools.fetcher import PageFetcher, WebPageFetcher
+from sam.tools.search import (
+    DuckDuckGoHtmlSearchProvider,
+    SearchProvider,
+    build_concise_query,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,16 +60,24 @@ class ResearcherWorker(BaseWorker):
         self,
         rate_limiter: RateLimitManager,
         search_provider: SearchProvider | None = None,
+        page_fetcher: PageFetcher | None = None,
         *,
         max_results: int = 5,
     ) -> None:
         super().__init__(rate_limiter)
         self._search_provider = search_provider or DuckDuckGoHtmlSearchProvider()
+        # Only enable live page fetching by default when using the real DuckDuckGo provider.
+        self._page_fetcher = (
+            page_fetcher
+            if page_fetcher is not None
+            else (WebPageFetcher() if search_provider is None else None)
+        )
         self._max_results = max_results
 
     async def run(self, ctx: WorkerContext) -> str:
-        query = f"{ctx.subtask.title} {ctx.subtask.instruction}".strip()[:200]
+        query = build_concise_query(ctx.subtask.title, ctx.subtask.instruction, max_words=8)
         search_block = "(No external search results available.)"
+        fetched_excerpt = ""
         try:
             results = await self._search_provider.search(
                 query,
@@ -75,6 +88,13 @@ class ResearcherWorker(BaseWorker):
                     f"- {r.title}\n  URL: {r.url}\n  Snippet: {r.snippet}"
                     for r in results
                 )
+                if self._page_fetcher is not None:
+                    excerpt = await self._page_fetcher.fetch_text(
+                        results[0].url,
+                        max_chars=2200,
+                    )
+                    if excerpt:
+                        fetched_excerpt = f"\n\nTop Source Excerpt ({results[0].url}):\n{excerpt}"
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             logger.warning("Web search failed for query=%r: %s", query, exc)
             search_block = f"(Web search failed gracefully: {exc})"
@@ -90,7 +110,7 @@ class ResearcherWorker(BaseWorker):
             f"Instruction: {ctx.subtask.instruction}\n"
             f"{memory_block}\n"
             f"Previous Step Outputs:\n{ctx.format_dependencies()}\n\n"
-            f"Web Search Results:\n{search_block}\n\n"
+            f"Web Search Results:\n{search_block}{fetched_excerpt}\n\n"
             "Extract concise, factual research notes grounded in the sources above. "
             "Include source URLs when present and clearly flag any missing facts."
         )

@@ -159,6 +159,16 @@ CREATE INDEX IF NOT EXISTS idx_icm_embeddings_type
 ON icm_embeddings (item_type);
 """
 
+SCHEMA_V11 = """
+CREATE TABLE IF NOT EXISTS api_model_health (
+    model TEXT PRIMARY KEY,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    cooldown_until REAL NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL DEFAULT 0
+);
+"""
+
 
 def get_connection(db_path: Path) -> sqlite3.Connection:
     """Open a SQLite connection configured for WAL durability."""
@@ -181,3 +191,4 @@ def init_db(db_path: Path) -> None:
             conn.executescript(SCHEMA_PHASE_4)
             conn.executescript(SCHEMA_PHASE_5)
             conn.executescript(SCHEMA_PHASE_6)
+            conn.executescript(SCHEMA_V11)

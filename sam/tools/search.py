@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Protocol
 from urllib.parse import parse_qs, unquote, urlparse
@@ -11,6 +12,58 @@ import httpx
 from bs4 import BeautifulSoup
 
 logger = logging.getLogger(__name__)
+
+_QUERY_TOKEN_RE = re.compile(r"[0-9A-Za-z._+-]+")
+_QUERY_STOP_WORDS: frozenset[str] = frozenset(
+    {
+        "dan",
+        "yang",
+        "di",
+        "ke",
+        "dari",
+        "untuk",
+        "dengan",
+        "atau",
+        "pada",
+        "akan",
+        "bisa",
+        "secara",
+        "singkat",
+        "buat",
+        "buatkan",
+        "cari",
+        "riset",
+        "jelaskan",
+        "bandingkan",
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "into",
+        "that",
+        "this",
+        "how",
+        "what",
+        "about",
+    }
+)
+
+
+def build_concise_query(title: str, instruction: str = "", *, max_words: int = 8) -> str:
+    """Condense verbose titles/instructions into a sharp keyword query for DuckDuckGo."""
+    words: list[str] = []
+    seen: set[str] = set()
+    for raw in _QUERY_TOKEN_RE.findall(f"{title} {instruction}"):
+        key = raw.lower().strip("._-")
+        if len(key) < 2 or key in _QUERY_STOP_WORDS or key in seen:
+            continue
+        seen.add(key)
+        words.append(raw.strip(".,;:!?"))
+        if len(words) >= max_words:
+            break
+    return " ".join(words) or title.strip()[:80]
+
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Linux; Android 13; Mobile) "

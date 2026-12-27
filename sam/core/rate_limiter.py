@@ -1,4 +1,4 @@
-"""Single-door RateLimitManager with per-model fallback, fail-fast daily 429, RPM/TPM guard, and cache."""
+"""Single-door RateLimitManager with circuit breaker, fallback chain, fail-fast daily 429, RPM/TPM guard, and cache."""
 
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 # Conservative TPM ceiling when routing to Gemma 4 (Google AI Studio free tier cap is 16K TPM).
 GEMMA4_SAFE_TPM_CAP = 14000
+DEFAULT_BREAKER_THRESHOLD = 2
+DEFAULT_BREAKER_COOLDOWN_SECONDS = 900.0  # 15 minutes
 
 
 class QuotaExhaustedError(RuntimeError):
@@ -50,18 +52,17 @@ def effective_tpm_limit(tier_cfg: ModelTierConfig, model: str) -> int:
 def build_cache_key(
     *,
     tier: str,
-    model: str,
+    model: str = "",
     prompt: str,
     system_instruction: str | None,
     temperature: float | None,
     response_mime_type: str | None,
 ) -> str:
-    """Build deterministic SHA-256 cache key for an LLM request."""
+    """Build deterministic SHA-256 cache key independent of fallback model ordering."""
     temp_token = "" if temperature is None else f"{temperature:.4f}"
     raw = "\x1f".join(
         [
             tier.strip().lower(),
-            model.strip(),
             system_instruction or "",
             temp_token,
             response_mime_type or "",
@@ -72,7 +73,6 @@ def build_cache_key(
 
 
 def _resolve_tz(tz_name: str):
-    """Resolve IANA timezone with a Termux-safe fallback for Pacific Time."""
     try:
         return ZoneInfo(tz_name)
     except (ZoneInfoNotFoundError, KeyError, ValueError):
@@ -82,7 +82,7 @@ def _resolve_tz(tz_name: str):
 
 
 class RateLimitManager:
-    """Armored gateway enforcing RPM/TPM/RPD limits, fail-fast daily 429, fallback chain, and cache."""
+    """Armored gateway enforcing RPM/TPM/RPD limits, circuit breaker, fallback chain, and cache."""
 
     def __init__(
         self,
@@ -91,18 +91,21 @@ class RateLimitManager:
         client: GeminiRestClient,
         window_seconds: float = 60.0,
         base_backoff_seconds: float = 2.0,
+        breaker_threshold: int = DEFAULT_BREAKER_THRESHOLD,
+        breaker_cooldown_seconds: float = DEFAULT_BREAKER_COOLDOWN_SECONDS,
     ) -> None:
         self._settings = settings
         self._client = client
         self._window_seconds = window_seconds
         self._base_backoff_seconds = base_backoff_seconds
+        self._breaker_threshold = max(1, breaker_threshold)
+        self._breaker_cooldown_seconds = max(1.0, breaker_cooldown_seconds)
         self._tz = _resolve_tz(settings.quota_reset_tz)
 
         self._locks: dict[str, asyncio.Lock] = {
             "brain": asyncio.Lock(),
             "hands": asyncio.Lock(),
         }
-        # Separate sliding windows per model ID so fallback models do not block each other.
         self._windows: dict[str, deque[tuple[float, int]]] = {}
 
         init_db(settings.db_path)
@@ -197,6 +200,61 @@ class RateLimitManager:
             "used_tokens": used_tokens,
         }
 
+    def get_model_statuses(self) -> list[dict[str, object]]:
+        """Return per-model daily usage and live circuit-breaker cooldown status."""
+        today = self._today_key()
+        now = time.time()
+        with contextlib.closing(get_connection(self._settings.db_path)) as conn:
+            usage_rows = conn.execute(
+                """
+                SELECT model, request_count, token_count, exhausted_until_reset
+                FROM api_usage_model_daily
+                WHERE usage_date = ?
+                """,
+                (today,),
+            ).fetchall()
+            health_rows = conn.execute(
+                """
+                SELECT model, consecutive_failures, cooldown_until, last_error
+                FROM api_model_health
+                """
+            ).fetchall()
+
+        health_map = {str(r["model"]): r for r in health_rows}
+        usage_map = {str(r["model"]): r for r in usage_rows}
+        all_models = sorted(
+            set(usage_map.keys())
+            | set(health_map.keys())
+            | set(self._settings.brain.all_models())
+            | set(self._settings.hands.all_models())
+        )
+
+        statuses: list[dict[str, object]] = []
+        for model in all_models:
+            u = usage_map.get(model)
+            h = health_map.get(model)
+            exhausted = bool(u and int(u["exhausted_until_reset"]) == 1)
+            cooldown_until = float(h["cooldown_until"]) if h else 0.0
+            cooldown_rem = max(0, int(cooldown_until - now))
+            if exhausted:
+                state = "EXHAUSTED"
+            elif cooldown_rem > 0:
+                state = "COOLDOWN"
+            else:
+                state = "HEALTHY"
+            statuses.append(
+                {
+                    "model": model,
+                    "state": state,
+                    "request_count": int(u["request_count"]) if u else 0,
+                    "token_count": int(u["token_count"]) if u else 0,
+                    "cooldown_remaining_seconds": cooldown_rem,
+                    "consecutive_failures": int(h["consecutive_failures"]) if h else 0,
+                    "last_error": str(h["last_error"]) if h else "",
+                }
+            )
+        return statuses
+
     def _is_model_exhausted_today(self, model: str) -> bool:
         today = self._today_key()
         with contextlib.closing(get_connection(self._settings.db_path)) as conn:
@@ -224,6 +282,66 @@ class RateLimitManager:
                     """,
                     (today, model),
                 )
+
+    def _get_cooldown_remaining(self, model: str) -> float:
+        now = time.time()
+        with contextlib.closing(get_connection(self._settings.db_path)) as conn:
+            row = conn.execute(
+                "SELECT cooldown_until FROM api_model_health WHERE model = ?",
+                (model,),
+            ).fetchone()
+        if row is None:
+            return 0.0
+        return max(0.0, float(row["cooldown_until"]) - now)
+
+    def _record_model_success(self, model: str) -> None:
+        now = time.time()
+        with contextlib.closing(get_connection(self._settings.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO api_model_health (
+                        model, consecutive_failures, cooldown_until, last_error, updated_at
+                    ) VALUES (?, 0, 0, '', ?)
+                    ON CONFLICT(model) DO UPDATE SET
+                        consecutive_failures = 0,
+                        cooldown_until = 0,
+                        last_error = '',
+                        updated_at = excluded.updated_at
+                    """,
+                    (model, now),
+                )
+
+    def _record_model_failure(self, model: str, error_text: str) -> float:
+        """Increment consecutive failure count and trip circuit breaker if threshold is met."""
+        now = time.time()
+        clean_err = error_text.strip()[:200]
+        with contextlib.closing(get_connection(self._settings.db_path)) as conn:
+            with conn:
+                row = conn.execute(
+                    "SELECT consecutive_failures FROM api_model_health WHERE model = ?",
+                    (model,),
+                ).fetchone()
+                failures = (int(row["consecutive_failures"]) if row else 0) + 1
+                cooldown_until = (
+                    now + self._breaker_cooldown_seconds
+                    if failures >= self._breaker_threshold
+                    else 0.0
+                )
+                conn.execute(
+                    """
+                    INSERT INTO api_model_health (
+                        model, consecutive_failures, cooldown_until, last_error, updated_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(model) DO UPDATE SET
+                        consecutive_failures = excluded.consecutive_failures,
+                        cooldown_until = excluded.cooldown_until,
+                        last_error = excluded.last_error,
+                        updated_at = excluded.updated_at
+                    """,
+                    (model, failures, cooldown_until, clean_err, now),
+                )
+        return max(0.0, cooldown_until - now)
 
     def _record_usage(
         self,
@@ -313,12 +431,11 @@ class RateLimitManager:
         response_mime_type: str | None = None,
         use_cache: bool = True,
     ) -> LLMResponse:
-        """Execute a rate-limited, cached, fallback-aware Gemini/Gemma call."""
+        """Execute a rate-limited, cached, circuit-breaker-protected Gemini/Gemma call."""
         tier_cfg = self._settings.get_tier(tier)
         models = tier_cfg.all_models()
         cache_key = build_cache_key(
             tier=tier_cfg.tier,
-            model=",".join(models),
             prompt=prompt,
             system_instruction=system_instruction,
             temperature=temperature,
@@ -340,7 +457,6 @@ class RateLimitManager:
                 if cached is not None:
                     return cached
 
-            # Preserve strict single-model RPD guard when no fallback chain is configured.
             if len(models) == 1:
                 quota = self.get_quota_status(tier_cfg.tier)
                 if int(quota["remaining_requests"]) <= 0:
@@ -352,13 +468,25 @@ class RateLimitManager:
             max_attempts = max(1, self._settings.max_retry_attempts)
             last_error: Exception | None = None
 
-            for idx, model in enumerate(models):
-                has_fallback = idx < len(models) - 1
-                if self._is_model_exhausted_today(model):
-                    logger.info("Skipping exhausted/unavailable model=%s for today.", model)
-                    continue
+            # Try healthy models first; keep cooldown models as last-resort if every model is cooling down.
+            active_models = [
+                m
+                for m in models
+                if not self._is_model_exhausted_today(m) and self._get_cooldown_remaining(m) <= 0
+            ]
+            cooldown_models = [
+                m
+                for m in models
+                if not self._is_model_exhausted_today(m) and self._get_cooldown_remaining(m) > 0
+            ]
+            ordered_candidates = active_models if active_models else cooldown_models
 
-                for attempt in range(max_attempts):
+            for idx, model in enumerate(ordered_candidates):
+                has_fallback = idx < len(ordered_candidates) - 1
+                # When a fallback exists, fail over faster on 5xx/network instead of stalling 4 attempts.
+                attempts_for_model = min(max_attempts, 2) if has_fallback else max_attempts
+
+                for attempt in range(attempts_for_model):
                     await self._wait_for_slot(tier_cfg, model, est_tokens)
 
                     try:
@@ -372,6 +500,7 @@ class RateLimitManager:
                         )
                         total_tokens = response.input_tokens + response.output_tokens
                         self._record_usage(tier_cfg.tier, model, total_tokens or est_tokens)
+                        self._record_model_success(model)
                         if use_cache:
                             self._save_cache(
                                 cache_key=cache_key,
@@ -392,7 +521,7 @@ class RateLimitManager:
                             )
                             break
 
-                        if attempt == max_attempts - 1:
+                        if attempt == attempts_for_model - 1:
                             if has_fallback:
                                 logger.warning(
                                     "Rate limit retries exhausted on model=%s -> trying fallback.",
@@ -405,15 +534,7 @@ class RateLimitManager:
                             self._base_backoff_seconds * (2 ** attempt),
                         )
                         jitter = random.uniform(0.05, 0.35)
-                        wait_time = backoff + jitter
-                        logger.warning(
-                            "HTTP 429 on model=%s (attempt %d/%d). Sleeping %.2fs.",
-                            model,
-                            attempt + 1,
-                            max_attempts,
-                            wait_time,
-                        )
-                        await asyncio.sleep(wait_time)
+                        await asyncio.sleep(backoff + jitter)
 
                     except GeminiAPIError as exc:
                         if exc.status_code == 404:
@@ -431,27 +552,33 @@ class RateLimitManager:
                         if not is_transient:
                             raise
                         last_error = exc
-                        if attempt == max_attempts - 1:
-                            if has_fallback:
-                                logger.warning(
-                                    "Server 5xx retries exhausted on model=%s -> trying fallback.",
-                                    model,
-                                )
+                        cooldown = self._record_model_failure(model, str(exc))
+                        if cooldown > 0:
+                            logger.warning(
+                                "Circuit breaker opened for model=%s (cooldown %.0fs) after %s.",
+                                model,
+                                cooldown,
+                                exc,
+                            )
                             break
-                        wait_time = self._base_backoff_seconds * (2 ** attempt)
-                        await asyncio.sleep(wait_time)
+                        if attempt == attempts_for_model - 1:
+                            break
+                        await asyncio.sleep(self._base_backoff_seconds * (2 ** attempt))
 
                     except httpx.RequestError as exc:
                         last_error = exc
-                        if attempt == max_attempts - 1:
-                            if has_fallback:
-                                logger.warning(
-                                    "Network error retries exhausted on model=%s -> trying fallback.",
-                                    model,
-                                )
+                        cooldown = self._record_model_failure(model, str(exc))
+                        if cooldown > 0:
+                            logger.warning(
+                                "Circuit breaker opened for model=%s (cooldown %.0fs) after network error: %s.",
+                                model,
+                                cooldown,
+                                exc,
+                            )
                             break
-                        wait_time = self._base_backoff_seconds * (2 ** attempt)
-                        await asyncio.sleep(wait_time)
+                        if attempt == attempts_for_model - 1:
+                            break
+                        await asyncio.sleep(self._base_backoff_seconds * (2 ** attempt))
 
             if last_error is None or isinstance(last_error, GeminiRateLimitError):
                 raise QuotaExhaustedError(
