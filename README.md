@@ -40,27 +40,22 @@ Built specifically to run smoothly on **free-tier Gemini / Gemma 4 APIs** and lo
 
 ## Architecture Overview
 
-```text
-User Goal (CLI / Resume Worker)
-          │
-          ▼
-   ┌──────────────┐     2-hop Hybrid Recall      ┌────────────────────────┐
-   │ Orchestrator │ ◄──────────────────────────► │  ICM Memory (SQLite)   │
-   └──────┬───────┘                              │ Entities • Relations   │
-          │                                      │ FTS5 • Float32 Vectors │
-          ▼                                      └───────────▲────────────┘
-   ┌──────────────┐   DAG Subtasks   ┌──────────┐            │ Auto-Curate
-   │ ManagerAgent │ ───────────────► │ Workers  │ ───────────┴──────┐
-   │ (brain tier) │ ◄─────────────── │ (hands)  │   Verified Facts  │
-   └──────┬───────┘                  │ Searcher │            ┌──────┴─────┐
-          │ Final Draft              │ Summarizr│            │ CriticAgent│
-          └─────────────────────────►│ Writer   ├───────────►│  (hands)   │
-                                     └──────────┘            └────────────┘
-          All LLM calls pass through ONE armored gateway:
-   ┌──────────────────────────────────────────────────────────────────────┐
-   │ RateLimitManager (RPM/TPM • Persistent RPD • Cache • Fallback Chain) │
-   │   GeminiRestClient (pure httpx) + DuckDuckGo HTML Search (free)      │
-   └──────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TD
+    U["User Goal (CLI / Resume)"] --> O["Orchestrator"]
+    O <-->|"2-hop Hybrid Recall"| M[("ICM Memory (SQLite)<br/>Entities • Relations • FTS5 • Vectors")]
+    O --> MG["ManagerAgent<br/>(brain tier)"]
+    MG -->|"DAG Subtasks"| W["Workers (hands tier)<br/>Researcher • Summarizer • Writer"]
+    W -->|"Evidence"| MG
+    MG -->|"Final Draft"| C["CriticAgent<br/>(hands tier)"]
+    C -->|"Verified Facts"| CUR["MemoryCurator"]
+    CUR -->|"Auto-Curate"| M
+    MG -.-> RL
+    W -.-> RL
+    C -.-> RL
+    CUR -.-> RL
+    RL["RateLimitManager<br/>RPM/TPM • Persistent RPD • Cache • Fallback Chain"]
+    RL --> G["Gemini / Gemma 4 REST (httpx)<br/>+ DuckDuckGo HTML Search (free)"]
 ```
 
 ---
@@ -70,7 +65,7 @@ User Goal (CLI / Resume Worker)
 ### 1. Clone & Install
 
 ```bash
-git clone https://github.com/Ipulee/sam-agent.git
+git clone https://github.com/ipulee/sam-agent.git
 cd sam-agent
 python -m venv .venv   # optional on Termux
 source .venv/bin/activate
