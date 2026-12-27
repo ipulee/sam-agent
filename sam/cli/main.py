@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import atexit
+import json
 import shlex
 import sys
 from collections.abc import Sequence
@@ -20,8 +21,9 @@ from sam import __version__
 from sam.agents.fast_mode import answer_fast
 from sam.agents.manager import ExecutionPlan
 from sam.app import SAMRuntime, build_sam_runtime
-from sam.config import load_settings
+from sam.config import Settings, load_settings
 from sam.core.backup import backup_database
+from sam.core.doctor import build_mcp_client_config, run_doctor_checks
 from sam.core.logging_setup import configure_logging
 from sam.core.state_manager import TaskRecord, TaskStatus
 from sam.memory.ingest import ingest_directory
@@ -398,6 +400,31 @@ def _render_skills(name: str = "") -> int:
     return 0
 
 
+def _render_doctor(settings: Settings, *, show_mcp_config: bool = False) -> int:
+    if show_mcp_config:
+        cfg = build_mcp_client_config()
+        console.print(Panel(json.dumps(cfg, indent=2), title="MCP Config (copy-paste)", border_style="cyan"))
+        return 0
+
+    checks = run_doctor_checks(settings)
+    colors = {"OK": "green", "WARN": "yellow", "FAIL": "red"}
+    if _is_narrow():
+        for c in checks:
+            col = colors.get(c.status, "white")
+            console.print(f"[{col}]{c.status}[/{col}] [bold]{c.name}[/bold]\n  [dim]{c.detail}[/dim]")
+    else:
+        table = Table(title=f"SAM v{__version__} Doctor")
+        table.add_column("Check", style="bold")
+        table.add_column("Status")
+        table.add_column("Detail")
+        for c in checks:
+            col = colors.get(c.status, "white")
+            table.add_row(c.name, f"[{col}]{c.status}[/{col}]", c.detail)
+        console.print(table)
+    has_fail = any(c.status == "FAIL" for c in checks)
+    return 1 if has_fail else 0
+
+
 def _print_quick_menu() -> None:
     console.print(
         Panel(
@@ -624,6 +651,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sk = sub.add_parser("skills", help="List or inspect local Agent Skills (SKILL.md)")
     p_sk.add_argument("name", nargs="?", default="", help="Optional skill name to inspect")
 
+    p_mcp = sub.add_parser("mcp", help="Run SAM as a pure-Python MCP server over stdio")
+    p_mcp.add_argument("action", choices=["serve"], help="MCP action (serve)")
+
+    p_doc = sub.add_parser("doctor", help="Run zero-quota diagnostics and print MCP setup config")
+    p_doc.add_argument("--mcp-config", action="store_true", help="Print copy-paste MCP client JSON")
+
     p_fgt = sub.add_parser("forget", help="Delete one memory item or reset ALL ICM memory")
     p_fgt.add_argument("target", nargs="?", default="", help="Entity name/ID or knowledge ID")
     p_fgt.add_argument("--all", action="store_true", help="Reset ALL ICM memory (keeps tasks & quota)")
@@ -658,6 +691,14 @@ async def _dispatch(args: argparse.Namespace) -> int:
 
     if args.command == "skills":
         return _render_skills(args.name)
+
+    if args.command == "mcp":
+        from sam.mcp.server import serve_mcp_stdio
+
+        return serve_mcp_stdio(settings)
+
+    if args.command == "doctor":
+        return _render_doctor(settings, show_mcp_config=args.mcp_config)
 
     if args.command == "backup":
         path = backup_database(settings.db_path, args.dest_dir)

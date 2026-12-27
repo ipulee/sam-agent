@@ -24,7 +24,7 @@ DEFAULT_PROVIDER_URLS: dict[str, str] = {
     "ollama": "http://127.0.0.1:11434/v1",
 }
 
-_THINK_TAG_RE = re.compile(r"</think>.*?</think>\s*", re.DOTALL | re.IGNORECASE)
+_THINK_TAG_RE = re.compile(r"<think>.*?</think>\s*", re.DOTALL | re.IGNORECASE)
 
 
 def split_provider_model(model_spec: str) -> tuple[str, str]:

@@ -5,6 +5,24 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-28
+
+### Added
+- **Multi-Provider Support (`sam/core/openai_compat_client.py`):** Zero-dependency OpenAI-compatible HTTP client supporting `groq:`, `openrouter:`, `openai:`, and `ollama:` model prefixes with cross-provider fallback inside `RateLimitManager`, plus `<think>` tag stripping and Gemini-optional startup.
+- **Agent Skills (`sam/skills/`):** Pure-Python `agentskills.io` `SKILL.md` loader with 3-stage progressive disclosure (0 extra tokens when no skill matches), CLI inspection (`sam skills [name]` / `/skills`), and automatic low-token activation in `sam ask`.
+- **Pure-Python MCP Server (`sam mcp serve`):** Zero-dependency stdlib JSON-RPC 2.0 `stdio` server exposing `icm_search`, `icm_remember` (with optional graph entities/relations), `icm_list_entities`, `icm_stats`, and `icm_forget` for Claude Code, OpenCode, Cursor, and VS Code.
+- **Diagnostics & Setup Helper (`sam doctor`):** Zero-quota checks for Python, SQLite FTS5, `readline`, providers, DB integrity, model cooldowns, and local skills, plus `sam doctor --mcp-config` copy-paste JSON generator.
+- **Secret Scrubber (`sam/core/secret_scrubber.py`):** Automatically redacts API keys and bearer tokens before persisting to `data/sam.log`, `llm_cache`, `api_model_health`, and ICM memory.
+- **Auto-Release Workflow (`.github/workflows/release.yml`):** Automatically verifies the full test suite and publishes GitHub Releases from `CHANGELOG.md` on `v*.*.*` tags.
+
+### Changed
+- Bumped package version to `1.2.0` in `sam/__init__.py` and `pyproject.toml`.
+- Documented optional multi-provider keys in `.env.example` and MCP integration in `README.md`.
+
+### Security
+- Wrapped recalled MCP memory inside `<icm_memory_data>` tags to signal host agents to treat memory strictly as reference data, not instructions.
+- Scrubbed secrets at log, cache, health-error, and ICM persistence boundaries.
+
 ## [1.1.1] - 2026-12-28
 
 ### Added

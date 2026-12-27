@@ -2,7 +2,7 @@
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Tests](https://github.com/ipulee/sam-agent/actions/workflows/tests.yml/badge.svg)
-![Version](https://img.shields.io/badge/version-1.1.1-cyan)
+![Version](https://img.shields.io/badge/version-1.2.0-cyan)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![RAM: ~25-60MB](https://img.shields.io/badge/RAM-~25--60MB-brightgreen)
 
@@ -122,6 +122,9 @@ Use the numbered quick menu (`1`–`8`, `0`), slash commands (`/tasks`, `/memory
 | `python -m sam backfill [--limit N]` | Generate `gemini-embedding-2` vectors for legacy memories |
 | `python -m sam backup [dir]` | Create a WAL-safe online SQLite backup |
 | `python -m sam web [--host H] [--port P]` | Start local Web Dashboard & ICM Graph Visualizer (`127.0.0.1:8765`) |
+| `python -m sam skills [name]` | List or inspect local Agent Skills (`SKILL.md`) |
+| `python -m sam mcp serve` | Run zero-dependency MCP `stdio` memory server for Claude Code / OpenCode / Cursor |
+| `python -m sam doctor [--mcp-config]` | Run zero-quota diagnostics or print MCP client JSON config |
 
 ---
 
@@ -136,6 +139,20 @@ Open **`http://127.0.0.1:8765`** in your mobile or desktop browser to:
 - Monitor **Tasks**, **Memory Search (2-hop)**, and **Per-Model Daily Quota**.
 
 The dashboard is read-only and bound to `127.0.0.1` by default.
+
+---
+
+## Use SAM Memory Inside Claude Code / OpenCode / Cursor (MCP)
+
+SAM ships a zero-dependency pure-Python MCP `stdio` server — no Docker, no heavy SDKs, and zero extra API quota.
+
+Generate your ready-to-paste client config:
+
+```bash
+python -m sam doctor --mcp-config
+```
+
+Paste the JSON output into your MCP client config (`mcpServers`), and your coding agent immediately gains persistent SQLite Graph + FTS5 memory (`icm_search`, `icm_remember`, `icm_list_entities`, `icm_stats`, `icm_forget`) with automatic secret redaction.
 
 ---
 

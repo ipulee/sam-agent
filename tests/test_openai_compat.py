@@ -32,7 +32,7 @@ class TestOpenAICompatClient(unittest.IsolatedAsyncioTestCase):
                 json={
                     "choices": [
                         {
-                            "message": {"content": "</think>secret plan</think>\n{\"ok\": true}"},
+                            "message": {"content": "<think>secret plan</think>\n{\"ok\": true}"},
                             "finish_reason": "stop",
                         }
                     ],
