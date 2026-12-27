@@ -8,6 +8,17 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from sam.core.openai_compat_client import DEFAULT_PROVIDER_URLS
+
+
+@dataclass(frozen=True)
+class ProviderConfig:
+    """Configuration for an optional OpenAI-compatible LLM provider."""
+
+    name: str
+    api_key: str
+    base_url: str
+
 
 @dataclass(frozen=True)
 class ModelTierConfig:
@@ -53,6 +64,14 @@ class Settings:
     embedding_rpd_limit: int = 900
     critic_enabled: bool = True
     critic_min_score: float = 0.6
+    providers: tuple[ProviderConfig, ...] = ()
+
+    def get_provider(self, name: str) -> ProviderConfig | None:
+        key = name.strip().lower()
+        for provider in self.providers:
+            if provider.name == key:
+                return provider
+        return None
 
     def get_tier(self, tier: str) -> ModelTierConfig:
         """Return configuration for the requested tier ('brain' or 'hands')."""
@@ -110,12 +129,8 @@ def load_settings(
     else:
         load_dotenv(override=False)
 
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if require_api_key and (not api_key or api_key == "your_gemini_api_key_here"):
-        raise ValueError(
-            "GEMINI_API_KEY is missing or still set to placeholder. "
-            "Please configure it in your .env file."
-        )
+    raw_gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = "" if raw_gemini_key == "your_gemini_api_key_here" else raw_gemini_key
 
     base_url = os.getenv(
         "GEMINI_API_BASE_URL",
@@ -146,6 +161,56 @@ def load_settings(
             "GEMINI_MODEL_BRAIN and GEMINI_MODEL_HANDS must be configured in .env."
         )
 
+    providers: list[ProviderConfig] = []
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    if groq_key:
+        providers.append(
+            ProviderConfig(
+                name="groq",
+                api_key=groq_key,
+                base_url=os.getenv("GROQ_API_BASE_URL", DEFAULT_PROVIDER_URLS["groq"]).strip().rstrip("/"),
+            )
+        )
+    openrouter_key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if openrouter_key:
+        providers.append(
+            ProviderConfig(
+                name="openrouter",
+                api_key=openrouter_key,
+                base_url=os.getenv("OPENROUTER_API_BASE_URL", DEFAULT_PROVIDER_URLS["openrouter"]).strip().rstrip("/"),
+            )
+        )
+    compat_url = os.getenv("OPENAI_COMPAT_BASE_URL", "").strip().rstrip("/")
+    compat_key = os.getenv("OPENAI_COMPAT_API_KEY", "").strip()
+    if compat_url:
+        providers.append(
+            ProviderConfig(
+                name="openai",
+                api_key=compat_key,
+                base_url=compat_url,
+            )
+        )
+    ollama_url = os.getenv("OLLAMA_BASE_URL", "").strip().rstrip("/")
+    uses_ollama = any(
+        m.lower().startswith("ollama:")
+        for m in (*brain.all_models(), *hands.all_models())
+    )
+    if ollama_url or uses_ollama:
+        providers.append(
+            ProviderConfig(
+                name="ollama",
+                api_key=os.getenv("OLLAMA_API_KEY", "").strip(),
+                base_url=ollama_url or DEFAULT_PROVIDER_URLS["ollama"],
+            )
+        )
+
+    has_alt_provider = any(p.api_key or p.name == "ollama" for p in providers)
+    if require_api_key and not (api_key or has_alt_provider):
+        raise ValueError(
+            "No LLM API key configured. Set GEMINI_API_KEY (or GROQ_API_KEY / "
+            "OPENROUTER_API_KEY / OPENAI_COMPAT_BASE_URL / ollama: model) in your .env file."
+        )
+
     return Settings(
         gemini_api_key=api_key,
         gemini_api_base_url=base_url,
@@ -174,4 +239,5 @@ def load_settings(
         embedding_rpd_limit=_parse_int(os.getenv("EMBEDDING_RPD_LIMIT"), 900, "EMBEDDING_RPD_LIMIT"),
         critic_enabled=_parse_bool(os.getenv("CRITIC_ENABLED"), True),
         critic_min_score=_parse_float(os.getenv("CRITIC_MIN_SCORE"), 0.6, "CRITIC_MIN_SCORE"),
+        providers=tuple(providers),
     )

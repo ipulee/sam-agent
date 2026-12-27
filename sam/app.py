@@ -10,7 +10,10 @@ import httpx
 
 from sam.agents.orchestrator import ApprovalCallback, EventCallback, Orchestrator
 from sam.config import Settings, load_settings
+from typing import Any
+
 from sam.core.gemini_client import GeminiRestClient
+from sam.core.openai_compat_client import OpenAICompatClient
 from sam.core.rate_limiter import RateLimitManager
 from sam.core.state_manager import StateManager
 from sam.memory.curator import MemoryCurator
@@ -52,16 +55,42 @@ async def build_sam_runtime(
     state_manager = StateManager(cfg.db_path)
     icm_store = ICMStore(cfg.db_path)
 
-    async with GeminiRestClient(
-        api_key=cfg.gemini_api_key,
-        base_url=cfg.gemini_api_base_url,
-        timeout_seconds=cfg.http_timeout_seconds,
-        transport=transport,
-    ) as client:
-        rate_limiter = RateLimitManager(settings=cfg, client=client)
+    async with contextlib.AsyncExitStack() as stack:
+        client = await stack.enter_async_context(
+            GeminiRestClient(
+                api_key=cfg.gemini_api_key,
+                base_url=cfg.gemini_api_base_url,
+                timeout_seconds=cfg.http_timeout_seconds,
+                transport=transport,
+            )
+        )
+        provider_clients: dict[str, Any] = {}
+        for p_cfg in cfg.providers:
+            extra_headers = (
+                {"X-Title": "sam-agent"}
+                if p_cfg.name == "openrouter"
+                else None
+            )
+            p_client = await stack.enter_async_context(
+                OpenAICompatClient(
+                    provider=p_cfg.name,
+                    api_key=p_cfg.api_key,
+                    base_url=p_cfg.base_url,
+                    timeout_seconds=cfg.http_timeout_seconds,
+                    transport=transport,
+                    extra_headers=extra_headers,
+                )
+            )
+            provider_clients[p_cfg.name] = p_client
+
+        rate_limiter = RateLimitManager(
+            settings=cfg,
+            client=client,
+            provider_clients=provider_clients,
+        )
         embedder = (
             EmbeddingClient(settings=cfg, client=client)
-            if cfg.embedding_enabled
+            if (cfg.embedding_enabled and cfg.gemini_api_key)
             else None
         )
         critic = (

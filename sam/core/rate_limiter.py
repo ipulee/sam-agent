@@ -10,6 +10,7 @@ import random
 import time
 from collections import deque
 from datetime import datetime
+from typing import Any
 
 import httpx
 
@@ -21,6 +22,8 @@ from sam.core.gemini_client import (
     GeminiRestClient,
     LLMResponse,
 )
+from sam.core.openai_compat_client import split_provider_model
+from sam.core.secret_scrubber import scrub_secrets
 from sam.core.time_utils import resolve_tz
 
 logger = logging.getLogger(__name__)
@@ -44,7 +47,8 @@ def estimate_tokens(text: str) -> int:
 
 def effective_tpm_limit(tier_cfg: ModelTierConfig, model: str) -> int:
     """Apply model-specific safety caps (e.g., Gemma 4's 16K TPM cap) on fallback."""
-    if model.strip().lower().startswith("gemma-4"):
+    _, raw_model = split_provider_model(model)
+    if raw_model.lower().startswith("gemma-4"):
         return min(tier_cfg.tpm_limit, GEMMA4_SAFE_TPM_CAP)
     return tier_cfg.tpm_limit
 
@@ -80,6 +84,7 @@ class RateLimitManager:
         *,
         settings: Settings,
         client: GeminiRestClient,
+        provider_clients: dict[str, Any] | None = None,
         window_seconds: float = 60.0,
         base_backoff_seconds: float = 2.0,
         breaker_threshold: int = DEFAULT_BREAKER_THRESHOLD,
@@ -87,6 +92,7 @@ class RateLimitManager:
     ) -> None:
         self._settings = settings
         self._client = client
+        self._provider_clients: dict[str, Any] = dict(provider_clients or {})
         self._window_seconds = window_seconds
         self._base_backoff_seconds = base_backoff_seconds
         self._breaker_threshold = max(1, breaker_threshold)
@@ -142,7 +148,7 @@ class RateLimitManager:
             return
         now = time.time()
         expires_at = now + (self._settings.cache_ttl_hours * 3600)
-        preview = prompt[:160].replace("\n", " ")
+        preview = scrub_secrets(prompt[:160].replace("\n", " "))
         with contextlib.closing(get_connection(self._settings.db_path)) as conn:
             with conn:
                 conn.execute(
@@ -306,7 +312,7 @@ class RateLimitManager:
     def _record_model_failure(self, model: str, error_text: str) -> float:
         """Increment consecutive failure count and trip circuit breaker if threshold is met."""
         now = time.time()
-        clean_err = error_text.strip()[:200]
+        clean_err = scrub_secrets(error_text.strip())[:200]
         with contextlib.closing(get_connection(self._settings.db_path)) as conn:
             with conn:
                 row = conn.execute(
@@ -412,6 +418,15 @@ class RateLimitManager:
             )
             await asyncio.sleep(sleep_for)
 
+    def _resolve_client(self, model_spec: str) -> tuple[Any, str] | None:
+        provider, model_id = split_provider_model(model_spec)
+        if provider == "gemini":
+            return self._client, model_id
+        alt_client = self._provider_clients.get(provider)
+        if alt_client is None:
+            return None
+        return alt_client, model_id
+
     async def generate(
         self,
         *,
@@ -473,6 +488,14 @@ class RateLimitManager:
             ordered_candidates = active_models if active_models else cooldown_models
 
             for idx, model in enumerate(ordered_candidates):
+                resolved = self._resolve_client(model)
+                if resolved is None:
+                    logger.warning(
+                        "Provider client not configured for model=%s; skipping candidate.",
+                        model,
+                    )
+                    continue
+                active_client, model_id = resolved
                 has_fallback = idx < len(ordered_candidates) - 1
                 # When a fallback exists, fail over faster on 5xx/network instead of stalling 4 attempts.
                 attempts_for_model = min(max_attempts, 2) if has_fallback else max_attempts
@@ -481,8 +504,8 @@ class RateLimitManager:
                     await self._wait_for_slot(tier_cfg, model, est_tokens)
 
                     try:
-                        response = await self._client.generate_content(
-                            model=model,
+                        response = await active_client.generate_content(
+                            model=model_id,
                             tier=tier_cfg.tier,
                             prompt=prompt,
                             system_instruction=system_instruction,
