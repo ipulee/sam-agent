@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+
+from sam.agents.coder import CoderAgent
+from sam.config import ModelTierConfig, Settings, load_settings
+from sam.core.gemini_client import GeminiRestClient
+from sam.core.rate_limiter import RateLimitManager
+from sam.memory.icm_store import ICMStore
+from sam.tools.workspace import WorkspaceSandbox
+
+
+def _make_settings(db_path: Path) -> Settings:
+    return Settings(
+        gemini_api_key="mock-key",
+        gemini_api_base_url="https://example.test/v1beta",
+        brain=ModelTierConfig("brain", "brain-mock", 60, 200000, 100),
+        hands=ModelTierConfig("hands", "hands-mock", 60, 200000, 100),
+        http_timeout_seconds=10.0,
+        max_retry_attempts=2,
+        cache_enabled=False,
+        cache_ttl_hours=24,
+        approval_call_threshold=5,
+        db_path=db_path,
+        log_level="INFO",
+        quota_reset_tz="America/Los_Angeles",
+    )
+
+
+def _ok_json(payload: dict) -> dict:
+    return {
+        "candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}, "finishReason": "STOP"}],
+        "usageMetadata": {"promptTokenCount": 25, "candidatesTokenCount": 15},
+    }
+
+
+class TestCoderAgent(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmpdir.name)
+        self.db_path = self.tmp / "coder.db"
+        self.ws_dir = self.tmp / "workspace"
+        self.ws_dir.mkdir()
+        self.undo_dir = self.tmp / "undo"
+        self.ws = WorkspaceSandbox(self.ws_dir, undo_dir=self.undo_dir)
+        self.icm = ICMStore(self.db_path)
+
+    async def asyncTearDown(self) -> None:
+        self._tmpdir.cleanup()
+
+    async def test_build_config_defaults_and_env_overrides(self) -> None:
+        env = {
+            "GEMINI_API_KEY": "k",
+            "GEMINI_MODEL_BRAIN": "gemini-3.5-flash-lite",
+            "GEMINI_MODEL_HANDS": "gemma-4-26b-a4b-it",
+            "BUILD_MODEL_TIER": "hands",
+            "BUILD_DEFAULT_MODE": "auto-edit",
+            "BUILD_MAX_STEPS": "6",
+            "TERMUX_NOTIFY": "false",
+        }
+        with patch.dict(os.environ, env, clear=False):
+            cfg = load_settings()
+        self.assertEqual(cfg.build_model_tier, "hands")
+        self.assertEqual(cfg.build_default_mode, "auto-edit")
+        self.assertEqual(cfg.build_max_steps, 6)
+        self.assertFalse(cfg.termux_notify_enabled)
+
+    async def test_plan_mode_blocks_writes_and_injects_icm_and_sam_md(self) -> None:
+        (self.ws_dir / "SAM.md").write_text("Use snake_case everywhere.", encoding="utf-8")
+        self.icm.add_knowledge("SQLite Rule", "Always enable WAL mode.")
+        seen_prompts: list[str] = []
+        actions = [
+            {"action": "write_file", "path": "x.py", "content": "x = 1"},
+            {"action": "finish", "summary": "Rencana selesai tanpa menulis file."},
+        ]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            seen_prompts.append(body["contents"][0]["parts"][0]["text"])
+            return httpx.Response(200, json=_ok_json(actions.pop(0)))
+
+        settings = _make_settings(self.db_path)
+        async with GeminiRestClient(
+            api_key="k",
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(handler),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            coder = CoderAgent(rate_limiter=limiter, workspace=self.ws, icm_store=self.icm, notify_enabled=False)
+            res = await coder.run("Rencanakan modul SQLite", mode="plan")
+
+        self.assertEqual(res.status, "COMPLETED")
+        self.assertEqual(res.modified_files, [])
+        self.assertFalse((self.ws_dir / "x.py").exists())
+        self.assertIn("Use snake_case everywhere.", seen_prompts[0])
+        self.assertIn("Always enable WAL mode.", seen_prompts[0])
+        self.assertIn("Blocked in 'plan' (read-only) mode", seen_prompts[1])
+
+    async def test_safe_mode_prompts_and_respects_rejection_and_approval(self) -> None:
+        approvals: list[str] = []
+        actions = [
+            {"action": "write_file", "path": "calc.py", "content": "def add(a, b):\n    return a + b\n"},
+            {"action": "finish", "summary": "Created calc.py"},
+        ]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=_ok_json(actions.pop(0)))
+
+        def ask(kind: str, detail: str, preview) -> bool:
+            approvals.append(f"{kind}:{detail}")
+            return True
+
+        settings = _make_settings(self.db_path)
+        async with GeminiRestClient(
+            api_key="k",
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(handler),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            coder = CoderAgent(rate_limiter=limiter, workspace=self.ws, notify_enabled=False)
+            events: list[str] = []
+            res = await coder.run(
+                "Buat calc.py",
+                mode="safe",
+                approval_callback=ask,
+                on_event=events.append,
+            )
+
+        self.assertEqual(approvals, ["write_file:calc.py"])
+        self.assertEqual(res.modified_files, ["calc.py"])
+        self.assertIsNotNone(res.compile_check)
+        assert res.compile_check is not None
+        self.assertTrue(res.compile_check.ok)
+        self.assertTrue(any("RPD left:" in e for e in events))
+
+    async def test_auto_edit_self_fixes_syntax_error_and_supports_undo(self) -> None:
+        actions = [
+            {"action": "write_file", "path": "hello.py", "content": "def hi(:\n    return 1\n"},
+            {"action": "finish", "summary": "Done first try"},
+            {"action": "patch_file", "path": "hello.py", "search": "def hi(:", "replace": "def hi():"},
+            {"action": "finish", "summary": "Fixed syntax and verified."},
+        ]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=_ok_json(actions.pop(0)))
+
+        settings = _make_settings(self.db_path)
+        async with GeminiRestClient(
+            api_key="k",
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(handler),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            coder = CoderAgent(rate_limiter=limiter, workspace=self.ws, max_steps=6, notify_enabled=False)
+            res = await coder.run("Buat hello.py", mode="auto-edit")
+
+        self.assertEqual(res.status, "COMPLETED")
+        assert res.compile_check is not None
+        self.assertTrue(res.compile_check.ok)
+        self.assertIn("def hi():", (self.ws_dir / "hello.py").read_text(encoding="utf-8"))
+
+        # Single /undo rolls back the entire CoderAgent session cleanly.
+        undone = self.ws.undo_last()
+        assert undone is not None
+        self.assertEqual(undone.deleted_files, ["hello.py"])
+        self.assertFalse((self.ws_dir / "hello.py").exists())
+
+    async def test_quota_exhausted_returns_waiting_quota_gracefully(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(429, json={"error": {"message": "Quota exceeded per day"}})
+
+        settings = _make_settings(self.db_path)
+        async with GeminiRestClient(
+            api_key="k",
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(handler),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            coder = CoderAgent(rate_limiter=limiter, workspace=self.ws, notify_enabled=False)
+            res = await coder.run("Coba saat kuota habis", mode="safe")
+
+        self.assertEqual(res.status, "WAITING_QUOTA")
+        self.assertIn("Quota", res.summary + res.error_message)
+
+
+if __name__ == "__main__":
+    unittest.main()

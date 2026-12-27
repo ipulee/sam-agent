@@ -65,6 +65,11 @@ class Settings:
     critic_enabled: bool = True
     critic_min_score: float = 0.6
     providers: tuple[ProviderConfig, ...] = ()
+    build_model_tier: str = "brain"
+    build_default_mode: str = "safe"
+    build_max_steps: int = 8
+    build_workspace_dir: Path = Path("workspace")
+    termux_notify_enabled: bool = True
 
     def get_provider(self, name: str) -> ProviderConfig | None:
         key = name.strip().lower()
@@ -240,4 +245,17 @@ def load_settings(
         critic_enabled=_parse_bool(os.getenv("CRITIC_ENABLED"), True),
         critic_min_score=_parse_float(os.getenv("CRITIC_MIN_SCORE"), 0.6, "CRITIC_MIN_SCORE"),
         providers=tuple(providers),
+        build_model_tier=(
+            os.getenv("BUILD_MODEL_TIER", "brain").strip().lower()
+            if os.getenv("BUILD_MODEL_TIER", "brain").strip().lower() in {"brain", "hands"}
+            else "brain"
+        ),
+        build_default_mode=(
+            os.getenv("BUILD_DEFAULT_MODE", "safe").strip().lower()
+            if os.getenv("BUILD_DEFAULT_MODE", "safe").strip().lower() in {"plan", "safe", "auto-edit"}
+            else "safe"
+        ),
+        build_max_steps=max(1, _parse_int(os.getenv("BUILD_MAX_STEPS"), 8, "BUILD_MAX_STEPS")),
+        build_workspace_dir=Path(os.getenv("BUILD_WORKSPACE_DIR", "workspace").strip() or "workspace"),
+        termux_notify_enabled=_parse_bool(os.getenv("TERMUX_NOTIFY"), True),
     )
