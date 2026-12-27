@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import logging
 from collections.abc import Callable
@@ -77,6 +78,16 @@ class Orchestrator:
         self._memory_context_provider = memory_context_provider
         self._memory_curator = memory_curator
         self._critic = critic
+
+    @contextlib.contextmanager
+    def event_callback(self, callback: EventCallback | None):
+        """Temporarily bind an event callback and always restore the previous one."""
+        previous = self._on_event
+        self._on_event = callback
+        try:
+            yield
+        finally:
+            self._on_event = previous
 
     def _emit(self, message: str) -> None:
         logger.info(message)

@@ -103,6 +103,11 @@ class TestClosedLoopSAM(unittest.IsolatedAsyncioTestCase):
             sys_parts = body.get("systemInstruction", {}).get("parts", [])
             sys_text = sys_parts[0]["text"] if sys_parts else ""
 
+            if "Critic / Verifier" in sys_text:
+                return httpx.Response(
+                    200,
+                    json=_ok_json('{"approved": true, "score": 0.9, "issues": [], "revised_output": null}'),
+                )
             if "Memory Curator" in sys_text:
                 return httpx.Response(200, json=_ok_json(curated_json))
             if "Generate the optimal JSON execution plan" in prompt:
@@ -160,6 +165,11 @@ class TestClosedLoopSAM(unittest.IsolatedAsyncioTestCase):
             prompt = body["contents"][0]["parts"][0]["text"]
             sys_parts = body.get("systemInstruction", {}).get("parts", [])
             sys_text = sys_parts[0]["text"] if sys_parts else ""
+            if "Critic / Verifier" in sys_text:
+                return httpx.Response(
+                    200,
+                    json=_ok_json('{"approved": true, "score": 0.9, "issues": [], "revised_output": null}'),
+                )
             if "Memory Curator" in sys_text:
                 return httpx.Response(200, json=_ok_json("NOT VALID JSON AT ALL"))
             if "Generate the optimal JSON execution plan" in prompt:

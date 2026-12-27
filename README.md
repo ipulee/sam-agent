@@ -1,7 +1,7 @@
 # Sovereign Agentic Memory (SAM)
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
-![Version](https://img.shields.io/badge/version-1.0.0-cyan)
+![Version](https://img.shields.io/badge/version-1.1.0-cyan)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![RAM: ~25-60MB](https://img.shields.io/badge/RAM-~25--60MB-brightgreen)
 
@@ -108,10 +108,15 @@ Use the numbered quick menu (`1`–`8`, `0`), slash commands (`/tasks`, `/memory
 | :--- | :--- |
 | `python -m sam` | Launch interactive CLI (Termux-friendly menu + `readline`) |
 | `python -m sam run "<goal>" [--yes]` | Run a single goal (`--yes` skips HITL approval gate) |
+| `python -m sam ask "<question>"` | Fast 1-call answer backed by hybrid ICM memory |
 | `python -m sam tasks` | List recorded tasks and step progress |
 | `python -m sam resume [task_id] [--yes]` | Resume interrupted or `WAITING_QUOTA` task(s) |
 | `python -m sam show <task_id>` | Inspect task plan, subtasks, logs, and final output |
 | `python -m sam memory [query]` | Show ICM stats, top entities, or 2-hop subgraph recall |
+| `python -m sam forget <name\|id>` | Delete one entity/note, its relations, and vector |
+| `python -m sam forget --all [--yes]` | Reset all ICM memory (keeps tasks & quota) |
+| `python -m sam export [dir]` | Export ICM graph as an Obsidian Markdown vault |
+| `python -m sam ingest [dir]` | Ingest local `.md`/`.txt`/`.py`/`.json`/`.csv` files from `inbox/` |
 | `python -m sam quota` | View persistent daily quota usage |
 | `python -m sam backfill [--limit N]` | Generate `gemini-embedding-2` vectors for legacy memories |
 | `python -m sam backup [dir]` | Create a WAL-safe online SQLite backup |
