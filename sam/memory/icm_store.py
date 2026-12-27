@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sam.core.db import get_connection, init_db
+from sam.core.secret_scrubber import scrub_secrets
 from sam.memory.vector_utils import cosine_similarity, pack_vector, unpack_vector
 
 _WS_RE = re.compile(r"\s+")
@@ -259,7 +260,7 @@ class ICMStore:
             raise ValueError("Entity name must not be empty.")
         norm = normalize_entity_name(clean_name)
         clean_type = entity_type.strip().lower() or "concept"
-        clean_desc = description.strip()
+        clean_desc = scrub_secrets(description.strip())
         conf = _clamp_confidence(confidence)
         now = time.time()
 
@@ -349,7 +350,7 @@ class ICMStore:
         if source_id == target_id:
             raise ValueError("Self-loop relations are not allowed.")
         rel = normalize_relation_type(relation_type)
-        clean_evidence = evidence.strip()
+        clean_evidence = scrub_secrets(evidence.strip())
         conf = _clamp_confidence(confidence)
         now = time.time()
 
@@ -407,7 +408,7 @@ class ICMStore:
     ) -> KnowledgeRecord:
         """Persist a knowledge item and index it in SQLite FTS5."""
         clean_topic = topic.strip()
-        clean_content = content.strip()
+        clean_content = scrub_secrets(content.strip())
         if not clean_topic or not clean_content:
             raise ValueError("Knowledge topic and content must not be empty.")
         urls = [u.strip() for u in (source_urls or []) if u and u.strip()]

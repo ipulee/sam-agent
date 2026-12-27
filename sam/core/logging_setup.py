@@ -6,6 +6,23 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from sam.core.secret_scrubber import scrub_secrets
+
+
+class SecretScrubFilter(logging.Filter):
+    """Redact common API keys and bearer tokens before log records hit disk."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            rendered = record.getMessage()
+            scrubbed = scrub_secrets(rendered)
+            if scrubbed != rendered:
+                record.msg = scrubbed
+                record.args = ()
+        except Exception:
+            pass
+        return True
+
 
 def configure_logging(
     *,
@@ -39,5 +56,6 @@ def configure_logging(
     handler.setFormatter(
         logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     )
+    handler.addFilter(SecretScrubFilter())
     sam_logger.addHandler(handler)
     return path
