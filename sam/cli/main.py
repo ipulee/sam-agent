@@ -25,6 +25,7 @@ from sam.core.backup import backup_database
 from sam.core.logging_setup import configure_logging
 from sam.core.state_manager import TaskRecord, TaskStatus
 from sam.memory.ingest import ingest_directory
+from sam.skills.loader import discover_skills, list_skill_resources, load_skill_body
 
 console = Console()
 
@@ -349,6 +350,54 @@ def _handle_forget(runtime: SAMRuntime, target: str, *, forget_all: bool, assume
     return 1
 
 
+def _render_skills(name: str = "") -> int:
+    skills = discover_skills()
+    target = name.strip().lower()
+    if target:
+        meta = next((s for s in skills if s.name == target), None)
+        if meta is None:
+            console.print(f"[yellow]Skill tidak ditemukan:[/yellow] {name}")
+            return 1
+        loaded = load_skill_body(meta)
+        resources = list_skill_resources(meta)
+        res_lines = [
+            f"- {folder}/: {', '.join(files)}"
+            for folder, files in resources.items()
+        ]
+        res_block = ("\n\n**Resources:**\n" + "\n".join(res_lines)) if res_lines else ""
+        console.print(
+            Panel(
+                Markdown(f"{loaded.body}{res_block}"),
+                title=f"Skill: {meta.name}",
+                subtitle=meta.description[:80],
+                border_style="magenta",
+            )
+        )
+        return 0
+
+    if not skills:
+        console.print(
+            "[dim]Belum ada skill lokal. Taruh folder berisi SKILL.md di skills/ atau .sam/skills/.[/dim]"
+        )
+        return 0
+
+    if _is_narrow():
+        for s in skills:
+            console.print(f"[magenta]{s.name}[/magenta] — {s.description[:80]}")
+        return 0
+
+    table = Table(title="Agent Skills Lokal (SKILL.md)")
+    table.add_column("Name", style="magenta")
+    table.add_column("Description")
+    table.add_column("Resources", style="dim")
+    for s in skills:
+        res = list_skill_resources(s)
+        res_text = ", ".join(f"{k}({len(v)})" for k, v in res.items()) if res else "-"
+        table.add_row(s.name, s.description[:72], res_text)
+    console.print(table)
+    return 0
+
+
 def _print_quick_menu() -> None:
     console.print(
         Panel(
@@ -358,7 +407,7 @@ def _print_quick_menu() -> None:
             "  [cyan]5[/cyan] Memori ICM         [cyan]6[/cyan] Kuota & model\n"
             "  [cyan]7[/cyan] Backfill vector    [cyan]8[/cyan] Web dashboard\n"
             "  [cyan]9[/cyan] Backup DB          [cyan]0[/cyan] Keluar\n"
-            "[dim]Perintah tambahan: /forget <nama|--all> • /ingest • /export • /show <id>[/dim]",
+            "[dim]Perintah tambahan: /skills [nama] • /forget <nama|--all> • /ingest • /export • /show <id>[/dim]",
             title=f"SAM v{__version__}",
             border_style="cyan",
         )
@@ -464,6 +513,11 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
             await _render_memory(runtime, raw[len("/memory") :].strip())
             continue
 
+        if raw.startswith("/skills") or raw.startswith("/skill "):
+            arg = raw.split(maxsplit=1)[1].strip() if len(raw.split(maxsplit=1)) > 1 else ""
+            _render_skills(arg)
+            continue
+
         if raw.startswith("/forget"):
             arg = raw[len("/forget") :].strip()
             if arg in {"--all", "all"}:
@@ -567,6 +621,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mem = sub.add_parser("memory", help="Inspect ICM semantic memory")
     p_mem.add_argument("query", nargs="*", help="Optional query for 2-hop hybrid traversal")
 
+    p_sk = sub.add_parser("skills", help="List or inspect local Agent Skills (SKILL.md)")
+    p_sk.add_argument("name", nargs="?", default="", help="Optional skill name to inspect")
+
     p_fgt = sub.add_parser("forget", help="Delete one memory item or reset ALL ICM memory")
     p_fgt.add_argument("target", nargs="?", default="", help="Entity name/ID or knowledge ID")
     p_fgt.add_argument("--all", action="store_true", help="Reset ALL ICM memory (keeps tasks & quota)")
@@ -598,6 +655,9 @@ async def _dispatch(args: argparse.Namespace) -> int:
     needs_api_key = args.command in {None, "run", "ask", "resume", "backfill", "ingest"}
     settings = load_settings(require_api_key=needs_api_key)
     configure_logging(log_level=settings.log_level, log_path=settings.db_path.parent / "sam.log")
+
+    if args.command == "skills":
+        return _render_skills(args.name)
 
     if args.command == "backup":
         path = backup_database(settings.db_path, args.dest_dir)

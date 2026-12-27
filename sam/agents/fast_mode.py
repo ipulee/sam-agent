@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from sam.app import SAMRuntime
+from sam.skills.loader import discover_skills, format_active_skills
 
 FAST_SYSTEM_INSTRUCTION = """You are Sovereign Agentic Memory (SAM) running in Fast Mode.
 Answer the user's question concisely and accurately using the provided ICM memory context when relevant.
@@ -45,7 +46,9 @@ async def answer_fast(runtime: SAMRuntime, question: str) -> FastAnswer:
         if memory_ctx
         else "ICM Memory Context:\n(No matching memory stored yet.)\n\n"
     )
-    prompt = f"{memory_block}User Question:\n{cleaned}"
+    skill_ctx = format_active_skills(discover_skills(), cleaned, max_total_chars=2400)
+    skill_block = f"{skill_ctx}\n\n" if skill_ctx else ""
+    prompt = f"{memory_block}{skill_block}User Question:\n{cleaned}"
     response = await runtime.rate_limiter.generate(
         prompt=prompt,
         tier="hands",
