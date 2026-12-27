@@ -8,7 +8,9 @@ from dataclasses import dataclass
 
 import httpx
 
+from sam.agents.coder import BuildApprovalCallback
 from sam.agents.orchestrator import ApprovalCallback, EventCallback, Orchestrator
+from sam.agents.workers import build_default_workers
 from sam.config import Settings, load_settings
 from typing import Any
 
@@ -46,6 +48,7 @@ async def build_sam_runtime(
     transport: httpx.AsyncBaseTransport | None = None,
     search_provider: SearchProvider | None = None,
     approval_callback: ApprovalCallback | None = None,
+    build_approval_callback: BuildApprovalCallback | None = None,
     on_event: EventCallback | None = None,
     enable_auto_curate: bool = True,
     enable_critic: bool = True,
@@ -117,10 +120,24 @@ async def build_sam_runtime(
             )
             return subgraph.format_for_prompt()
 
+        workers = build_default_workers(
+            rate_limiter,
+            search_provider=search_provider,
+            workspace_dir=cfg.build_workspace_dir,
+            undo_dir=cfg.db_path.parent / "undo",
+            icm_store=icm_store,
+            coder_tier=cfg.build_model_tier,
+            coder_mode=cfg.build_default_mode,
+            coder_max_steps=cfg.build_max_steps,
+            coder_auto_approve=(approval_callback is None and build_approval_callback is None),
+            coder_approval_callback=build_approval_callback,
+            notify_enabled=cfg.termux_notify_enabled,
+        )
         orchestrator = Orchestrator(
             settings=cfg,
             rate_limiter=rate_limiter,
             state_manager=state_manager,
+            workers=workers,
             search_provider=search_provider,
             approval_callback=approval_callback,
             on_event=on_event,

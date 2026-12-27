@@ -8,7 +8,7 @@ from typing import Any
 from sam.agents.json_utils import extract_json_object
 from sam.core.rate_limiter import RateLimitManager
 
-ALLOWED_WORKERS: tuple[str, ...] = ("researcher", "summarizer", "writer")
+ALLOWED_WORKERS: tuple[str, ...] = ("researcher", "summarizer", "writer", "coder")
 
 PLANNER_SYSTEM_INSTRUCTION = """You are the Manager Agent of Sovereign Agentic Memory (SAM).
 Your job is to decompose a user goal into a lean, accurate DAG of subtasks for specialized workers.
@@ -17,6 +17,7 @@ Available worker types:
 - "researcher": Searches the web and extracts factual notes with sources.
 - "summarizer": Distills notes or outputs from previous steps into concise key facts.
 - "writer": Drafts structured reports, explanations, or deliverables.
+- "coder": Reads, writes, patches, and verifies code files inside the workspace sandbox.
 
 Output STRICT JSON matching this schema (no extra commentary):
 {
