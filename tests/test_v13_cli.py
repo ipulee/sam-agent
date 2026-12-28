@@ -20,6 +20,7 @@ from sam.cli.main import (
     _dispatch,
     _handle_undo,
     _handle_verify,
+    _print_quick_menu,
     _prompt_build_approval,
     _render_memory,
     _run_build_session,
@@ -214,6 +215,22 @@ class TestV13CLI(unittest.IsolatedAsyncioTestCase):
         out = buf.getvalue()
         self.assertIn("[jsonl_stream.py]", out)
         self.assertIn("[JSON Lines]", out)
+
+    async def test_quick_menu_supports_en_and_id_and_grouped_categories(self) -> None:
+        buf_en = io.StringIO()
+        with patch("sam.cli.main.console", Console(file=buf_en, force_terminal=False, width=100)):
+            _print_quick_menu(lang="en")
+        out_en = buf_en.getvalue()
+        self.assertIn("Quick Menu", out_en)
+        self.assertIn("Agent :", out_en)
+        self.assertIn("Build :", out_en)
+        self.assertIn("Memory:", out_en)
+        self.assertIn("System:", out_en)
+
+        buf_id = io.StringIO()
+        with patch("sam.cli.main.console", Console(file=buf_id, force_terminal=False, width=100)):
+            _print_quick_menu(lang="id")
+        self.assertIn("Menu Cepat", buf_id.getvalue())
 
 
 if __name__ == "__main__":

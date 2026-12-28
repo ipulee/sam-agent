@@ -246,6 +246,52 @@ class TestCoderAgent(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Wrote big.py completely to disk (120 lines", seen_prompts[1])
         self.assertIn("Do NOT rewrite or re-read it", seen_prompts[1])
 
+    async def test_loop_guard_stops_repeated_identical_actions(self) -> None:
+        (self.ws_dir / "note.py").write_text("x = 1\n", encoding="utf-8")
+        actions = [
+            {"action": "read_file", "path": "note.py"},
+            {"action": "read_file", "path": "note.py"},
+            {"action": "read_file", "path": "note.py"},
+            {"action": "finish", "summary": "Should not reach step 4"},
+        ]
+
+        settings = _make_settings(self.db_path)
+        async with GeminiRestClient(
+            api_key="k",
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json=_ok_json(actions.pop(0)))),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            coder = CoderAgent(rate_limiter=limiter, workspace=self.ws, max_steps=6, notify_enabled=False)
+            res = await coder.run("Loop test", mode="plan")
+
+        self.assertEqual(res.status, "LOOP_GUARD")
+        self.assertIn("3 times", res.summary)
+
+    async def test_proof_guard_blocks_finish_after_failed_run_check(self) -> None:
+        import sys
+
+        (self.ws_dir / "ok.py").write_text("x = 1\n", encoding="utf-8")
+        actions = [
+            {"action": "run_check", "command": f"{sys.executable} -c \"import sys; sys.exit(1)\""},
+            {"action": "finish", "summary": "Premature finish"},
+            {"action": "run_check", "command": f"{sys.executable} -c \"print('PASS')\""},
+            {"action": "finish", "summary": "Verified finish"},
+        ]
+
+        settings = _make_settings(self.db_path)
+        async with GeminiRestClient(
+            api_key="k",
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json=_ok_json(actions.pop(0)))),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            coder = CoderAgent(rate_limiter=limiter, workspace=self.ws, max_steps=6, notify_enabled=False)
+            res = await coder.run("Proof test", mode="auto-edit", auto_approve=True)
+
+        self.assertEqual(res.status, "COMPLETED")
+        self.assertEqual(res.summary, "Verified finish")
+
 
 if __name__ == "__main__":
     unittest.main()

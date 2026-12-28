@@ -16,7 +16,7 @@ from sam.config import ModelTierConfig, Settings
 from sam.core.gemini_client import GeminiRestClient
 from sam.core.rate_limiter import RateLimitManager
 from sam.core.state_manager import StateManager, SubtaskStatus, TaskStatus
-from sam.tools.search import SearchResult, parse_ddg_html
+from sam.tools.search import DuckDuckGoHtmlSearchProvider, SearchResult, parse_ddg_html
 
 
 def _make_settings(
@@ -87,6 +87,14 @@ class TestPhase3Orchestrator(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(results[0].title, "SAM Article")
         self.assertEqual(results[0].url, "https://example.com/article?a=1")
         self.assertIn("multi-agent", results[0].snippet)
+
+    async def test_ddg_http_202_raises_bot_challenge_error(self) -> None:
+        provider = DuckDuckGoHtmlSearchProvider(
+            transport=httpx.MockTransport(lambda req: httpx.Response(202, text="challenge"))
+        )
+        with self.assertRaises(RuntimeError) as ctx:
+            await provider.search("sqlite wal")
+        self.assertIn("202", str(ctx.exception))
 
     async def test_json_extractor_and_plan_sanitization(self) -> None:
         fenced = 'Sure!\n```json\n{"summary":"ok","subtasks":[{"seq":10,"title":"A","worker_type":"unknown","instruction":"do A","depends_on":[99,10]}]}\n```'

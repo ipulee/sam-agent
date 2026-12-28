@@ -29,6 +29,7 @@ from sam.app import SAMRuntime, build_sam_runtime
 from sam.config import Settings, load_settings
 from sam.core.backup import backup_database
 from sam.core.doctor import build_mcp_client_config, run_doctor_checks
+from sam.core.i18n import t
 from sam.core.logging_setup import configure_logging
 from sam.core.state_manager import TaskRecord, TaskStatus
 from sam.memory.ingest import ingest_directory
@@ -45,6 +46,7 @@ _STATUS_COLORS = {
     "WAITING_QUOTA": "yellow",
     "AWAITING_APPROVAL": "yellow",
     "MAX_STEPS": "yellow",
+    "LOOP_GUARD": "yellow",
     "FAILED": "red",
     "CANCELLED": "red",
     "HEALTHY": "green",
@@ -710,7 +712,9 @@ def _print_quick_menu(
     *,
     build_mode: str = "safe",
     build_dir: Path | str = Path("workspace"),
+    lang: str | None = None,
 ) -> None:
+    active_lang = lang or (runtime.settings.lang if runtime is not None else "en")
     status_strip = ""
     if runtime is not None:
         bq = runtime.rate_limiter.get_quota_status("brain")
@@ -725,16 +729,14 @@ def _print_quick_menu(
     console.print(
         Panel(
             f"{status_strip}"
-            "[bold]Menu Cepat (ketik angka/huruf, /perintah, atau langsung tujuanmu):[/bold]\n"
-            "  [cyan]1[/cyan] Tugas baru (Deep)  [cyan]2[/cyan] Tanya cepat (Fast)\n"
-            "  [cyan]3[/cyan] Daftar tugas       [cyan]4[/cyan] Resume\n"
-            "  [cyan]5[/cyan] Memori ICM         [cyan]6[/cyan] Kuota & model\n"
-            "  [cyan]7[/cyan] Backfill vector    [cyan]8[/cyan] Web dashboard\n"
-            "  [cyan]9[/cyan] Backup DB          [cyan]c[/cyan] Build / Coding\n"
-            "  [cyan]0[/cyan] Keluar\n"
-            "[dim]Build: /code <tugas> • /mode plan|safe|auto-edit • /undo • /verify\n"
-            "Lainnya: /doctor • /skills [nama] • /forget <nama|--all> • /ingest • /export • /show <id>[/dim]",
-            title=f"SAM v{__version__}",
+            f"[bold]{t('menu.header', active_lang)}[/bold]\n"
+            f"  [dim]Agent :[/dim] [cyan]1[/cyan] {t('menu.item.1', active_lang)} • [cyan]2[/cyan] {t('menu.item.2', active_lang)} • [cyan]3[/cyan] {t('menu.item.3', active_lang)} • [cyan]4[/cyan] {t('menu.item.4', active_lang)}\n"
+            f"  [dim]Build :[/dim] [cyan]c[/cyan] {t('menu.item.c', active_lang)} (/code, /mode, /undo, /verify)\n"
+            f"  [dim]Memory:[/dim] [cyan]5[/cyan] {t('menu.item.5', active_lang)} • [cyan]7[/cyan] {t('menu.item.7', active_lang)}\n"
+            f"  [dim]System:[/dim] [cyan]6[/cyan] {t('menu.item.6', active_lang)} • [cyan]8[/cyan] {t('menu.item.8', active_lang)} • [cyan]9[/cyan] {t('menu.item.9', active_lang)} • [cyan]0[/cyan] {t('menu.item.0', active_lang)}\n"
+            f"[dim]{t('menu.footer.build', active_lang)}\n"
+            f"{t('menu.footer.other', active_lang)}[/dim]",
+            title=t("menu.title", active_lang, version=__version__),
             border_style="cyan",
         )
     )
@@ -755,17 +757,18 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
             f"subtask yang sempat terputus.[/yellow]"
         )
 
+    lang = runtime.settings.lang
     while True:
         try:
             raw = _read_line("\nsam> ")
         except (EOFError, KeyboardInterrupt):
-            console.print("\n[dim]Sampai jumpa.[/dim]")
+            console.print(f"\n[dim]{t('msg.goodbye', lang)}[/dim]")
             return
 
         if not raw:
             continue
         if raw in {"0", "/exit", "/quit", "exit", "quit"}:
-            console.print("[dim]Sampai jumpa.[/dim]")
+            console.print(f"[dim]{t('msg.goodbye', lang)}[/dim]")
             return
         if raw in {"/help", "/menu", "?"}:
             _print_quick_menu(runtime, build_mode=build_mode, build_dir=build_dir)
@@ -1013,9 +1016,19 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    epilog = (
+        "Command Groups:\n"
+        "  Agent : run, ask, tasks, resume, show\n"
+        "  Build : code, undo, verify\n"
+        "  Memory: memory, forget, ingest, export, backfill\n"
+        "  System: web, quota, backup, skills, mcp serve, doctor\n\n"
+        "Set SAM_LANG=en (default) or SAM_LANG=id in .env."
+    )
     parser = argparse.ArgumentParser(
         prog="sam",
         description=f"Sovereign Agentic Memory (SAM) v{__version__} — Autonomous Multi-Agent CLI",
+        epilog=epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--version",
