@@ -247,7 +247,18 @@ class CoderAgent:
             self._ws.apply_patch(preview, undo_batch_id=undo_batch_id)
             if preview.rel_path not in modified_files:
                 modified_files.append(preview.rel_path)
+            if action == "write_file":
+                line_count = len(preview.new_text.splitlines())
+                char_count = len(preview.new_text)
+                return (
+                    False,
+                    f"{action}({rel_path})",
+                    f"Wrote {preview.rel_path} completely to disk ({line_count} lines, {char_count} chars). "
+                    "Do NOT rewrite or re-read it; proceed to the next file, run_check, or finish.",
+                )
             diff_preview = preview.diff[:1200] if preview.diff else "(no diff)"
+            if len(preview.diff) > 1200:
+                diff_preview += "\n... [diff display truncated]"
             return False, f"{action}({rel_path})", f"Applied successfully to {preview.rel_path}.\n{diff_preview}"
 
         if action == "run_check":

@@ -27,11 +27,12 @@ def extract_json_object(text: str) -> dict[str, Any]:
 
     last_error: Exception | None = None
     for candidate in candidates:
-        try:
-            parsed = json.loads(candidate)
-            if isinstance(parsed, dict):
-                return parsed
-        except json.JSONDecodeError as exc:
-            last_error = exc
+        for strict_mode in (True, False):
+            try:
+                parsed = json.loads(candidate, strict=strict_mode)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError as exc:
+                last_error = exc
 
     raise ValueError(f"Could not parse JSON object from LLM output: {last_error}")

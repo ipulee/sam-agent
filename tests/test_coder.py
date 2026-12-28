@@ -10,6 +10,7 @@ from unittest.mock import patch
 import httpx
 
 from sam.agents.coder import CoderAgent
+from sam.agents.json_utils import extract_json_object
 from sam.config import ModelTierConfig, Settings, load_settings
 from sam.core.gemini_client import GeminiRestClient
 from sam.core.rate_limiter import RateLimitManager
@@ -211,6 +212,39 @@ class TestCoderAgent(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(res.status, "MAX_STEPS")
         self.assertTrue(any("tool_error(" in e for e in events))
+
+    async def test_extract_json_object_handles_raw_control_chars_in_string(self) -> None:
+        raw_with_literal_newline = '{"action": "write_file", "path": "a.py", "content": "x = 1\ny = 2"}'
+        parsed = extract_json_object(raw_with_literal_newline)
+        self.assertEqual(parsed["action"], "write_file")
+        self.assertEqual(parsed["content"], "x = 1\ny = 2")
+
+    async def test_write_file_observation_is_concise_for_large_files(self) -> None:
+        long_code = "\n".join(f"x_{i} = {i}" for i in range(120))
+        seen_prompts: list[str] = []
+        actions = [
+            {"action": "write_file", "path": "big.py", "content": long_code},
+            {"action": "finish", "summary": "Created big.py cleanly."},
+        ]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            seen_prompts.append(body["contents"][0]["parts"][0]["text"])
+            return httpx.Response(200, json=_ok_json(actions.pop(0)))
+
+        settings = _make_settings(self.db_path)
+        async with GeminiRestClient(
+            api_key="k",
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(handler),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            coder = CoderAgent(rate_limiter=limiter, workspace=self.ws, notify_enabled=False)
+            res = await coder.run("Buat big.py", mode="auto-edit")
+
+        self.assertEqual(res.status, "COMPLETED")
+        self.assertIn("Wrote big.py completely to disk (120 lines", seen_prompts[1])
+        self.assertIn("Do NOT rewrite or re-read it", seen_prompts[1])
 
 
 if __name__ == "__main__":
