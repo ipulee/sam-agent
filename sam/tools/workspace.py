@@ -368,34 +368,51 @@ class WorkspaceSandbox:
     def _prune_undo_batches(self) -> None:
         if not self.undo_dir.exists():
             return
-        batches = sorted(
-            (p for p in self.undo_dir.iterdir() if p.is_dir() and (p / "manifest.json").is_file()),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-        for old_dir in batches[self.max_undo_batches :]:
+        candidates: list[tuple[float, Path]] = []
+        for batch_dir in self.undo_dir.iterdir():
+            manifest_path = batch_dir / "manifest.json"
+            if not (batch_dir.is_dir() and manifest_path.is_file()):
+                continue
+            try:
+                created_at = float(
+                    json.loads(manifest_path.read_text(encoding="utf-8")).get(
+                        "created_at", batch_dir.stat().st_mtime
+                    )
+                )
+            except (OSError, ValueError):
+                created_at = batch_dir.stat().st_mtime
+            candidates.append((created_at, batch_dir))
+        candidates.sort(key=lambda pair: pair[0], reverse=True)
+        for _, old_dir in candidates[self.max_undo_batches :]:
             shutil.rmtree(old_dir, ignore_errors=True)
 
     def list_undo_batches(self) -> list[dict[str, object]]:
-        """List available undo batches newest first."""
+        """List available undo batches newest first (by manifest creation time)."""
         if not self.undo_dir.exists():
             return []
-        items: list[dict[str, object]] = []
-        for batch_dir in sorted(
-            (p for p in self.undo_dir.iterdir() if p.is_dir() and (p / "manifest.json").is_file()),
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        ):
-            data = json.loads((batch_dir / "manifest.json").read_text(encoding="utf-8"))
-            items.append(
-                {
-                    "batch_id": data["batch_id"],
-                    "root": data["root"],
-                    "files": [e["rel_path"] for e in data.get("entries", [])],
-                    "created_at": data.get("created_at", 0.0),
-                }
+        entries: list[tuple[float, dict[str, object]]] = []
+        for batch_dir in self.undo_dir.iterdir():
+            manifest_path = batch_dir / "manifest.json"
+            if not (batch_dir.is_dir() and manifest_path.is_file()):
+                continue
+            try:
+                data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            created_at = float(data.get("created_at", batch_dir.stat().st_mtime))
+            entries.append(
+                (
+                    created_at,
+                    {
+                        "batch_id": data["batch_id"],
+                        "root": data["root"],
+                        "files": [e["rel_path"] for e in data.get("entries", [])],
+                        "created_at": created_at,
+                    },
+                )
             )
-        return items
+        entries.sort(key=lambda pair: pair[0], reverse=True)
+        return [item for _, item in entries]
 
     def undo_last(self) -> UndoResult | None:
         """Roll back the most recent edit batch recorded under `undo_dir`."""

@@ -13,11 +13,14 @@ from pathlib import Path
 
 from rich.console import Console
 from rich.markdown import Markdown
+from rich.markup import escape
 from rich.panel import Panel
 from rich.prompt import Confirm
 from rich.table import Table
+from rich.text import Text
 
 from sam import __version__
+from sam.agents.coder import ALLOWED_BUILD_MODES, BuildResult, CoderAgent
 from sam.agents.fast_mode import answer_fast
 from sam.agents.manager import ExecutionPlan
 from sam.app import SAMRuntime, build_sam_runtime
@@ -28,6 +31,7 @@ from sam.core.logging_setup import configure_logging
 from sam.core.state_manager import TaskRecord, TaskStatus
 from sam.memory.ingest import ingest_directory
 from sam.skills.loader import discover_skills, list_skill_resources, load_skill_body
+from sam.tools.workspace import PatchPreview, WorkspaceSandbox, WorkspaceSecurityError
 
 console = Console()
 
@@ -103,6 +107,200 @@ def _prompt_approval(task: TaskRecord, plan: ExecutionPlan) -> bool:
             table.add_row(str(sub.seq), sub.worker_type, sub.title, deps)
         console.print(table)
     return Confirm.ask("Lanjutkan eksekusi?", default=True)
+
+
+def _render_colored_diff(diff_text: str, *, max_lines: int = 60) -> Text:
+    lines = diff_text.splitlines()
+    if len(lines) > max_lines:
+        lines = lines[:max_lines] + [f"... ({len(lines) - max_lines} baris diff lainnya)"]
+    styled = Text()
+    for idx, line in enumerate(lines):
+        if idx > 0:
+            styled.append("\n")
+        if line.startswith("+") and not line.startswith("+++"):
+            styled.append(line, style="green")
+        elif line.startswith("-") and not line.startswith("---"):
+            styled.append(line, style="red")
+        elif line.startswith("@@"):
+            styled.append(line, style="cyan")
+        else:
+            styled.append(line, style="dim")
+    return styled
+
+
+def _prompt_build_approval(action_kind: str, detail: str, preview: PatchPreview | None) -> bool:
+    if preview is not None and preview.diff:
+        console.print(
+            Panel(
+                _render_colored_diff(preview.diff),
+                title=f"Diff [{action_kind}] {detail}",
+                border_style="yellow",
+            )
+        )
+    elif preview is not None and preview.is_new_file:
+        console.print(
+            Panel(
+                f"File baru: [bold]{escape(preview.rel_path)}[/bold] ({len(preview.new_text)} chars)",
+                title=f"Izin [{action_kind}]",
+                border_style="yellow",
+            )
+        )
+    else:
+        console.print(
+            Panel(
+                f"[bold]{escape(detail)}[/bold]",
+                title=f"Izin [{action_kind}]",
+                border_style="yellow",
+            )
+        )
+    return Confirm.ask("Izinkan aksi ini?", default=True)
+
+
+def _render_build_result(result: BuildResult) -> None:
+    files_txt = (
+        escape(", ".join(result.modified_files))
+        if result.modified_files
+        else "(tidak ada perubahan file)"
+    )
+    compile_txt = "-"
+    if result.compile_check is not None:
+        compile_txt = "[green]PASS[/green]" if result.compile_check.ok else "[red]FAIL[/red]"
+    meta = (
+        f"Status: {_styled_status(result.status)}  •  Mode: [cyan]{result.mode}[/cyan]  •  "
+        f"Steps: {result.steps_used}  •  Tokens: ~{result.total_tokens}  •  "
+        f"{result.elapsed_seconds:.1f}s\n"
+        f"File: {files_txt}  •  py_compile: {compile_txt}"
+    )
+    if result.undo_batch_id:
+        meta += f"\nUndo ID: [dim]{result.undo_batch_id}[/dim] (ketik [cyan]/undo[/cyan] untuk rollback)"
+    border = "green" if result.status == "COMPLETED" else "yellow"
+    console.print(Panel(meta, title="Build Mode", border_style=border))
+    if result.error_message:
+        console.print(Panel(Text(result.error_message), title="Catatan", border_style="red"))
+    if result.summary:
+        console.print(Panel(Markdown(result.summary), title="Ringkasan Coding", border_style=border))
+
+
+async def _run_build_session(
+    runtime: SAMRuntime,
+    task_text: str,
+    *,
+    workspace_dir: Path,
+    mode: str,
+    tier: str,
+    max_steps: int,
+    auto_approve: bool,
+    remember: bool = True,
+) -> int:
+    ws = WorkspaceSandbox(workspace_dir, undo_dir=runtime.settings.db_path.parent / "undo")
+    coder = CoderAgent(
+        rate_limiter=runtime.rate_limiter,
+        workspace=ws,
+        icm_store=runtime.icm_store,
+        tier=tier,
+        max_steps=max_steps,
+        notify_enabled=runtime.settings.termux_notify_enabled,
+    )
+    callback = None if auto_approve else _prompt_build_approval
+    result = await coder.run(
+        task_text,
+        mode=mode,
+        auto_approve=auto_approve,
+        approval_callback=callback,
+        on_event=lambda msg: console.print(msg, style="dim", markup=False),
+    )
+    _render_build_result(result)
+
+    if (
+        remember
+        and result.status == "COMPLETED"
+        and result.modified_files
+        and (result.compile_check is None or result.compile_check.ok)
+    ):
+        runtime.icm_store.add_knowledge(
+            f"Build ({ws.root.name})",
+            f"Files: {', '.join(result.modified_files)} — {result.summary[:240]}",
+            source_task_id=result.undo_batch_id,
+        )
+        console.print("[dim]Catatan build disimpan ke ICM (0 kuota API tambahan).[/dim]")
+
+    return 0 if result.status in {"COMPLETED", "WAITING_QUOTA"} else 1
+
+
+def _handle_undo(settings: Settings, *, workspace_dir: Path) -> int:
+    ws = WorkspaceSandbox(
+        workspace_dir,
+        undo_dir=settings.db_path.parent / "undo",
+        create_root=False,
+    ) if workspace_dir.exists() else WorkspaceSandbox(
+        Path("."),
+        undo_dir=settings.db_path.parent / "undo",
+        create_root=False,
+    )
+    undone = ws.undo_last()
+    if undone is None:
+        console.print("[dim]Tidak ada snapshot undo yang tersimpan.[/dim]")
+        return 0
+    console.print(
+        Panel(
+            f"Batch: [cyan]{undone.batch_id}[/cyan]\n"
+            f"Dikembalikan: {', '.join(undone.restored_files) or '-'}\n"
+            f"File baru dihapus: {', '.join(undone.deleted_files) or '-'}",
+            title="Rollback /undo Selesai",
+            border_style="green",
+        )
+    )
+    return 0
+
+
+def _handle_verify(workspace_dir: Path, target: str = "", *, undo_dir: Path) -> int:
+    if not workspace_dir.exists() or not workspace_dir.is_dir():
+        console.print(f"[yellow]Folder workspace belum ada:[/yellow] {workspace_dir}")
+        return 1
+    ws = WorkspaceSandbox(workspace_dir, undo_dir=undo_dir, create_root=False)
+    cleaned = target.strip()
+    if cleaned:
+        try:
+            res = ws.run_python_compile([cleaned])
+        except (FileNotFoundError, WorkspaceSecurityError, ValueError) as exc:
+            console.print(Panel(Text(str(exc)), title=f"Verify {escape(cleaned)}", border_style="red"))
+            return 1
+        color = "green" if res.ok else "red"
+        console.print(
+            Panel(Text(res.output or "Syntax OK."), title=f"Verify {escape(cleaned)}", border_style=color)
+        )
+        return 0 if res.ok else 1
+
+    py_files = [f for f in ws.list_files(max_files=80) if f.endswith(".py")]
+    if not py_files:
+        console.print(f"[dim]Tidak ada file .py di {ws.root}.[/dim]")
+        return 0
+
+    comp = ws.run_python_compile(py_files)
+    if not comp.ok:
+        console.print(Panel(Text(comp.output), title="py_compile FAIL", border_style="red"))
+        return 1
+
+    if (ws.root / "tests").is_dir():
+        ut = ws.run_command([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"])
+        color = "green" if ut.ok else "red"
+        console.print(
+            Panel(
+                Text(ut.output or "Tests OK."),
+                title=f"Verify ({len(py_files)} .py + unittest)",
+                border_style=color,
+            )
+        )
+        return 0 if ut.ok else 1
+
+    console.print(
+        Panel(
+            f"{len(py_files)} file .py lolos py_compile.",
+            title="Verify PASS",
+            border_style="green",
+        )
+    )
+    return 0
 
 
 def _render_task(runtime: SAMRuntime, task: TaskRecord) -> None:
@@ -428,13 +626,15 @@ def _render_doctor(settings: Settings, *, show_mcp_config: bool = False) -> int:
 def _print_quick_menu() -> None:
     console.print(
         Panel(
-            "[bold]Menu Cepat (ketik angka, /perintah, atau langsung tujuanmu):[/bold]\n"
+            "[bold]Menu Cepat (ketik angka/huruf, /perintah, atau langsung tujuanmu):[/bold]\n"
             "  [cyan]1[/cyan] Tugas baru (Deep)  [cyan]2[/cyan] Tanya cepat (Fast)\n"
             "  [cyan]3[/cyan] Daftar tugas       [cyan]4[/cyan] Resume\n"
             "  [cyan]5[/cyan] Memori ICM         [cyan]6[/cyan] Kuota & model\n"
             "  [cyan]7[/cyan] Backfill vector    [cyan]8[/cyan] Web dashboard\n"
-            "  [cyan]9[/cyan] Backup DB          [cyan]0[/cyan] Keluar\n"
-            "[dim]Perintah tambahan: /skills [nama] • /forget <nama|--all> • /ingest • /export • /show <id>[/dim]",
+            "  [cyan]9[/cyan] Backup DB          [cyan]c[/cyan] Build / Coding\n"
+            "  [cyan]0[/cyan] Keluar\n"
+            "[dim]Build: /code <tugas> • /mode plan|safe|auto-edit • /undo • /verify\n"
+            "Lainnya: /doctor • /skills [nama] • /forget <nama|--all> • /ingest • /export • /show <id>[/dim]",
             title=f"SAM v{__version__}",
             border_style="cyan",
         )
@@ -448,6 +648,8 @@ def _read_line(prompt_text: str) -> str:
 async def _run_interactive(runtime: SAMRuntime) -> None:
     setup_readline()
     _print_quick_menu()
+    build_mode = runtime.settings.build_default_mode
+    build_dir = runtime.settings.build_workspace_dir
     if runtime.recovery_summary["recovered_subtasks"] > 0:
         console.print(
             f"[yellow]Memulihkan {runtime.recovery_summary['recovered_subtasks']} "
@@ -526,6 +728,58 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
         elif raw == "9":
             path = backup_database(runtime.settings.db_path, "backups")
             console.print(f"[green]Backup tersimpan:[/green] {path}")
+            continue
+        elif raw.lower() == "c":
+            try:
+                coding_task = _read_line(f"Tugas Coding ({build_mode} @ {build_dir})> ")
+            except (EOFError, KeyboardInterrupt):
+                continue
+            if not coding_task:
+                continue
+            raw = f"/code {coding_task}"
+
+        if raw == "/mode" or raw.startswith("/mode "):
+            arg = raw[len("/mode") :].strip().lower()
+            if not arg:
+                console.print(
+                    f"Build mode aktif: [cyan]{build_mode}[/cyan] @ [bold]{build_dir}[/bold] "
+                    f"(pilihan: {', '.join(ALLOWED_BUILD_MODES)})"
+                )
+            elif arg in ALLOWED_BUILD_MODES:
+                build_mode = arg
+                console.print(f"[green]Build mode diubah ke:[/green] [cyan]{build_mode}[/cyan]")
+            else:
+                console.print(f"[red]Mode tidak dikenal.[/red] Pilih: {', '.join(ALLOWED_BUILD_MODES)}")
+            continue
+
+        if raw == "/code" or raw.startswith("/code "):
+            task_arg = raw[len("/code") :].strip()
+            if not task_arg:
+                console.print("[red]Pakai: /code <tugas coding>[/red]")
+                continue
+            await _run_build_session(
+                runtime,
+                task_arg,
+                workspace_dir=build_dir,
+                mode=build_mode,
+                tier=runtime.settings.build_model_tier,
+                max_steps=runtime.settings.build_max_steps,
+                auto_approve=False,
+                remember=True,
+            )
+            continue
+
+        if raw == "/undo":
+            _handle_undo(runtime.settings, workspace_dir=build_dir)
+            continue
+
+        if raw == "/verify" or raw.startswith("/verify "):
+            arg = raw[len("/verify") :].strip()
+            _handle_verify(build_dir, arg, undo_dir=runtime.settings.db_path.parent / "undo")
+            continue
+
+        if raw == "/doctor":
+            _render_doctor(runtime.settings)
             continue
 
         if raw.startswith("/ask "):
@@ -681,16 +935,40 @@ def _build_parser() -> argparse.ArgumentParser:
     p_web.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     p_web.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
 
+    p_code = sub.add_parser("code", help="Run Build Mode coding agent inside a workspace sandbox")
+    p_code.add_argument("task", help="Coding instruction")
+    p_code.add_argument("--dir", dest="workspace_dir", default=None, help="Target workspace directory")
+    p_code.add_argument("--mode", choices=ALLOWED_BUILD_MODES, default=None, help="Permission mode")
+    p_code.add_argument("--tier", choices=("brain", "hands"), default=None, help="Model tier")
+    p_code.add_argument("--steps", type=int, default=None, help="Max tool-loop steps")
+    p_code.add_argument("--yes", action="store_true", help="Auto-approve file edits and checks")
+    p_code.add_argument("--no-remember", action="store_true", help="Do not save build note to ICM")
+
+    p_undo = sub.add_parser("undo", help="Roll back the latest Build Mode edit batch")
+    p_undo.add_argument("--dir", dest="workspace_dir", default=None, help="Workspace directory")
+
+    p_ver = sub.add_parser("verify", help="Run zero-quota py_compile / unittest check in workspace")
+    p_ver.add_argument("target", nargs="?", default="", help="Optional specific .py file")
+    p_ver.add_argument("--dir", dest="workspace_dir", default=None, help="Workspace directory")
+
     return parser
 
 
 async def _dispatch(args: argparse.Namespace) -> int:
-    needs_api_key = args.command in {None, "run", "ask", "resume", "backfill", "ingest"}
+    needs_api_key = args.command in {None, "run", "ask", "resume", "backfill", "ingest", "code"}
     settings = load_settings(require_api_key=needs_api_key)
     configure_logging(log_level=settings.log_level, log_path=settings.db_path.parent / "sam.log")
 
     if args.command == "skills":
         return _render_skills(args.name)
+
+    if args.command == "undo":
+        ws_dir = Path(args.workspace_dir) if args.workspace_dir else settings.build_workspace_dir
+        return _handle_undo(settings, workspace_dir=ws_dir)
+
+    if args.command == "verify":
+        ws_dir = Path(args.workspace_dir) if args.workspace_dir else settings.build_workspace_dir
+        return _handle_verify(ws_dir, args.target, undo_dir=settings.db_path.parent / "undo")
 
     if args.command == "mcp":
         from sam.mcp.server import serve_mcp_stdio
@@ -724,7 +1002,7 @@ async def _dispatch(args: argparse.Namespace) -> int:
     async with build_sam_runtime(
         settings=settings,
         approval_callback=callback,
-        on_event=lambda msg: console.print(f"[dim]{msg}[/dim]"),
+        on_event=lambda msg: console.print(msg, style="dim", markup=False),
     ) as runtime:
         if args.command is None:
             await _run_interactive(runtime)
@@ -805,6 +1083,21 @@ async def _dispatch(args: argparse.Namespace) -> int:
                     f"+{res['entities']} entity, +{res['knowledge']} knowledge."
                 )
             return 0
+        if args.command == "code":
+            ws_dir = Path(args.workspace_dir) if args.workspace_dir else settings.build_workspace_dir
+            mode = args.mode or settings.build_default_mode
+            tier = args.tier or settings.build_model_tier
+            steps = args.steps or settings.build_max_steps
+            return await _run_build_session(
+                runtime,
+                args.task,
+                workspace_dir=ws_dir,
+                mode=mode,
+                tier=tier,
+                max_steps=steps,
+                auto_approve=args.yes,
+                remember=not args.no_remember,
+            )
     return 0
 
 
