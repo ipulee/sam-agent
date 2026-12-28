@@ -2,7 +2,7 @@
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Tests](https://github.com/ipulee/sam-agent/actions/workflows/tests.yml/badge.svg)
-![Version](https://img.shields.io/badge/version-1.2.0-cyan)
+![Version](https://img.shields.io/badge/version-1.3.0-cyan)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![RAM: ~25-60MB](https://img.shields.io/badge/RAM-~25--60MB-brightgreen)
 
@@ -34,6 +34,8 @@ Built specifically to run smoothly on **free-tier Gemini / Gemma 4 APIs** and lo
 - **Termux-First CLI + Zero-Dependency Web Dashboard:**
   - Interactive `rich` CLI with `readline` arrow-key/history support, numbered quick menu for mobile keyboards, Markdown output, spinners, and narrow-screen cards.
   - Read-only local web dashboard (`python -m sam web`) powered by stdlib `ThreadingHTTPServer` and an interactive, cooled (zero-jitter) HTML5 Canvas **ICM Graph Visualizer**.
+- **Build Mode ("Claude Code on Phone" — `sam code`):**
+  Workspace-locked coding agent with `plan` / `safe` / `auto-edit` modes, colored unified diffs, Python `ast` symbol outlines (saving 70%+ input tokens), live token/quota meter, `py_compile` self-check, instant multi-step `sam undo` rollback, and zero-quota `sam verify`.
 - **WAL-Safe Online Backups:**
   Consistent snapshots using SQLite's native `backup()` API with automatic retention pruning.
 
@@ -109,6 +111,9 @@ Use the numbered quick menu (`1`–`8`, `0`), slash commands (`/tasks`, `/memory
 | :--- | :--- |
 | `python -m sam` | Launch interactive CLI (Termux-friendly menu + `readline`) |
 | `python -m sam run "<goal>" [--yes]` | Run a single goal (`--yes` skips HITL approval gate) |
+| `python -m sam code "<task>" [--dir D] [--mode M]` | Run Build Mode coding loop (`plan` / `safe` / `auto-edit`) |
+| `python -m sam undo [--dir D]` | Roll back the latest Build Mode edit batch |
+| `python -m sam verify [file] [--dir D]` | Run zero-quota `py_compile` / `unittest` check |
 | `python -m sam ask "<question>"` | Fast 1-call answer backed by hybrid ICM memory |
 | `python -m sam tasks` | List recorded tasks and step progress |
 | `python -m sam resume [task_id] [--yes]` | Resume interrupted or `WAITING_QUOTA` task(s) |

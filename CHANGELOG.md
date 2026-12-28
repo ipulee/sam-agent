@@ -5,6 +5,18 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-28
+
+### Added
+- **Build Mode (`sam code` / `sam/agents/coder.py`):** Workspace-locked minimal ReAct coding loop with live step/time/token/RPD meter, 3 permission modes (`plan`, `safe`, `auto-edit`), automatic `py_compile` self-check/self-fix, and `CoderWorker` integration inside `ManagerAgent` DAGs.
+- **Workspace Sandbox & Stack `/undo` (`sam/tools/workspace.py`):** Strict path-traversal and secret-file guardrails, `<untrusted_data>` prompt-injection boundary, zero-dependency Python `ast` symbol outliner, colored unified diff preview, auto-loading of local `SAM.md`/`AGENTS.md`, and multi-batch rollback via `sam undo` / `/undo` stored under `data/undo/`.
+- **Zero-Quota Coding Shortcuts (`sam verify`, `/verify`, `/doctor`):** Instant syntax/unittest verification without spending LLM quota, plus automatic zero-quota build takeaways saved to ICM (opt-out via `--no-remember`).
+- **Termux Notification Hook (`sam/core/notify.py`):** Optional zero-crash `termux-notification` alerts on task completion or quota pauses.
+
+### Changed
+- Bumped package version to `1.3.0` in `sam/__init__.py` and `pyproject.toml`.
+- Added `BUILD_MODEL_TIER`, `BUILD_DEFAULT_MODE`, `BUILD_MAX_STEPS`, `BUILD_WORKSPACE_DIR`, and `TERMUX_NOTIFY` settings in `sam/config.py` and `.env.example`.
+
 ## [1.2.0] - 2026-12-28
 
 ### Added
