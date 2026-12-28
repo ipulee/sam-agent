@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import time
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +24,7 @@ STATIC_INDEX = Path(__file__).parent / "static" / "index.html"
 def _collect_quota(settings: Settings) -> dict[str, Any]:
     init_db(settings.db_path)
     today = datetime.now(resolve_tz(settings.quota_reset_tz)).strftime("%Y-%m-%d")
+    now = time.time()
     with contextlib.closing(get_connection(settings.db_path)) as conn:
         tier_rows = conn.execute(
             "SELECT tier, request_count, token_count FROM api_usage_daily WHERE usage_date = ?",
@@ -36,6 +38,9 @@ def _collect_quota(settings: Settings) -> dict[str, Any]:
             ORDER BY request_count DESC, model ASC
             """,
             (today,),
+        ).fetchall()
+        health_rows = conn.execute(
+            "SELECT model, consecutive_failures, cooldown_until FROM api_model_health"
         ).fetchall()
 
     tier_map = {
@@ -61,16 +66,42 @@ def _collect_quota(settings: Settings) -> dict[str, Any]:
             }
         )
 
-    models = [
-        {
-            "model": str(r["model"]),
-            "request_count": int(r["request_count"]),
-            "token_count": int(r["token_count"]),
-            "exhausted_until_reset": bool(int(r["exhausted_until_reset"]) == 1),
-        }
-        for r in model_rows
-    ]
-    return {"date": today, "tiers": tiers, "models": models}
+    usage_by_model = {str(r["model"]): r for r in model_rows}
+    health_by_model = {str(r["model"]): r for r in health_rows}
+    all_model_names = list(usage_by_model.keys())
+    for m_name in health_by_model:
+        if m_name not in usage_by_model and float(health_by_model[m_name]["cooldown_until"]) > now:
+            all_model_names.append(m_name)
+
+    models: list[dict[str, Any]] = []
+    for model_name in all_model_names:
+        u = usage_by_model.get(model_name)
+        h = health_by_model.get(model_name)
+        exhausted = bool(u and int(u["exhausted_until_reset"]) == 1)
+        cooldown_rem = max(0, int(float(h["cooldown_until"]) - now)) if h else 0
+        state = "EXHAUSTED" if exhausted else ("COOLDOWN" if cooldown_rem > 0 else "HEALTHY")
+        models.append(
+            {
+                "model": model_name,
+                "state": state,
+                "request_count": int(u["request_count"]) if u else 0,
+                "token_count": int(u["token_count"]) if u else 0,
+                "exhausted_until_reset": exhausted,
+                "cooldown_remaining_seconds": cooldown_rem,
+            }
+        )
+
+    emb_row = usage_by_model.get(settings.embedding_model)
+    emb_used = int(emb_row["request_count"]) if emb_row else 0
+    emb_exhausted = bool(emb_row and int(emb_row["exhausted_until_reset"]) == 1)
+    embedding = {
+        "enabled": settings.embedding_enabled,
+        "model": settings.embedding_model,
+        "used_requests": emb_used,
+        "rpd_limit": settings.embedding_rpd_limit,
+        "remaining_requests": 0 if emb_exhausted else max(0, settings.embedding_rpd_limit - emb_used),
+    }
+    return {"date": today, "tiers": tiers, "models": models, "embedding": embedding}
 
 
 def _collect_tasks(state: StateManager, *, limit: int = 50) -> list[dict[str, Any]]:

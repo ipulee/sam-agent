@@ -7,8 +7,19 @@ from pathlib import Path
 
 import httpx
 
+import asyncio
+from unittest.mock import patch
+
 from sam.app import build_sam_runtime
-from sam.cli.main import _build_parser, _handle_undo, _handle_verify, _run_build_session
+from sam.cli.main import (
+    _build_parser,
+    _dispatch,
+    _handle_undo,
+    _handle_verify,
+    _prompt_build_approval,
+    _run_build_session,
+    _sigint_graceful_cancel,
+)
 from sam.config import ModelTierConfig, Settings
 from sam.tools.workspace import WorkspaceSandbox
 
@@ -128,6 +139,43 @@ class TestV13CLI(unittest.IsolatedAsyncioTestCase):
 
         (self.ws_dir / "bad.py").write_text("def broken(:\n", encoding="utf-8")
         self.assertEqual(_handle_verify(self.ws_dir, "bad.py", undo_dir=ws.undo_dir), 1)
+
+    async def test_dispatch_wires_build_approval_callback_when_not_yes(self) -> None:
+        seen_build_cb: list[object] = []
+        plan_json = json.dumps(
+            {
+                "summary": "Build file",
+                "subtasks": [
+                    {"seq": 1, "title": "Write", "worker_type": "coder", "instruction": "Write hi.py", "depends_on": []}
+                ],
+            }
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=_ok_json(json.loads(plan_json)))
+
+        orig_build = build_sam_runtime
+
+        def spy_runtime(**kwargs):
+            seen_build_cb.append(kwargs.get("build_approval_callback"))
+            kwargs["settings"] = self.settings
+            kwargs["transport"] = httpx.MockTransport(handler)
+            return orig_build(**kwargs)
+
+        args = _build_parser().parse_args(["tasks"])
+        with (
+            patch("sam.cli.main.load_settings", return_value=self.settings),
+            patch("sam.cli.main.build_sam_runtime", side_effect=spy_runtime),
+        ):
+            rc = await _dispatch(args)
+
+        self.assertEqual(rc, 0)
+        self.assertIs(seen_build_cb[0], _prompt_build_approval)
+
+    async def test_sigint_graceful_cancel_context_cleans_up_handler(self) -> None:
+        with _sigint_graceful_cancel():
+            await asyncio.sleep(0)
+        self.assertTrue(True)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import difflib
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -160,24 +161,24 @@ class WorkspaceSandbox:
         return resolved
 
     def list_files(self, subpath: str = ".", *, max_files: int = 120) -> list[str]:
-        """List non-blocked files inside the workspace sorted alphabetically."""
+        """List non-blocked files inside the workspace sorted alphabetically with dir pruning."""
         start_dir = self.root if subpath.strip() in {"", "."} else (self.root / subpath).resolve()
         if not start_dir.is_relative_to(self.root) or not start_dir.is_dir():
             raise WorkspaceSecurityError(f"Invalid directory inside workspace: {subpath}")
 
         files: list[str] = []
-        for path in sorted(start_dir.rglob("*")):
-            if not path.is_file():
-                continue
-            resolved = path.resolve()
-            if not resolved.is_relative_to(self.root):
-                continue
-            rel = resolved.relative_to(self.root)
-            if _is_blocked_name(rel.parts):
-                continue
-            files.append(rel.as_posix())
-            if len(files) >= max_files:
-                break
+        for dirpath, dirnames, filenames in os.walk(start_dir):
+            dirnames[:] = sorted(d for d in dirnames if d not in BLOCKED_DIR_NAMES)
+            for fname in sorted(filenames):
+                resolved = (Path(dirpath) / fname).resolve()
+                if not resolved.is_relative_to(self.root) or not resolved.is_file():
+                    continue
+                rel = resolved.relative_to(self.root)
+                if _is_blocked_name(rel.parts):
+                    continue
+                files.append(rel.as_posix())
+                if len(files) >= max_files:
+                    return files
         return files
 
     def outline_file(self, rel_path: str) -> str:

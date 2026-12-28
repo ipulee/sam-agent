@@ -108,6 +108,16 @@ class TestWorkspaceSandbox(unittest.TestCase):
         bad_res = self.ws.run_python_compile(["bad.py"])
         self.assertFalse(bad_res.ok)
 
+    def test_list_files_prunes_blocked_dirs_and_respects_max_files(self) -> None:
+        (self.ws_dir / ".venv" / "lib").mkdir(parents=True)
+        (self.ws_dir / ".venv" / "lib" / "pkg.py").write_text("x = 1\n", encoding="utf-8")
+        (self.ws_dir / ".git").mkdir()
+        (self.ws_dir / ".git" / "HEAD").write_text("ref: main\n", encoding="utf-8")
+        (self.ws_dir / "a.py").write_text("a = 1\n", encoding="utf-8")
+        (self.ws_dir / "b.py").write_text("b = 2\n", encoding="utf-8")
+        self.assertEqual(self.ws.list_files(), ["a.py", "b.py"])
+        self.assertEqual(self.ws.list_files(max_files=1), ["a.py"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -333,15 +333,26 @@ function renderQuota(q) {
       </div>`;
   }).join("");
 
+  const emb = q.embedding;
+  const embPct = emb && emb.rpd_limit > 0 ? Math.min(100, Math.round((emb.used_requests / emb.rpd_limit) * 100)) : 0;
+  const embHtml = emb && emb.enabled ? `
+    <div class="card">
+      <strong>EMBEDDING</strong> — <span class="muted">${esc(emb.model)}</span>
+      <div class="muted" style="margin-top:4px;">Used: ${emb.used_requests} / ${emb.rpd_limit} (Remaining: ${emb.remaining_requests})</div>
+      <div class="bar-bg"><div class="bar-fill" style="width:${embPct}%"></div></div>
+    </div>` : "";
+
   const modelRows = (q.models || []).map(m => `
     <div class="triple">
       <strong>${esc(m.model)}</strong> — ${m.request_count} req • ${m.token_count} tok
       ${m.exhausted_until_reset ? `<span class="badge b-FAILED" style="margin-left:6px;">EXHAUSTED</span>` : ""}
+      ${!m.exhausted_until_reset && m.cooldown_remaining_seconds > 0 ? `<span class="badge b-WAITING_QUOTA" style="margin-left:6px;">COOLDOWN ${m.cooldown_remaining_seconds}s</span>` : ""}
     </div>`).join("");
 
   document.getElementById("quotaContent").innerHTML = `
     <div class="muted" style="margin-bottom:8px;">Quota date: ${esc(q.date)}</div>
     ${tierHtml}
+    ${embHtml}
     <div class="card">
       <strong>Per-Model Usage Today</strong>
       <div style="margin-top:8px;">${modelRows || `<span class="muted">Belum ada pemakaian tercatat hari ini.</span>`}</div>

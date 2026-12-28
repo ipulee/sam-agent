@@ -1,12 +1,14 @@
-"""Sovereign Interactive CLI for SAM v1.1.0 — Termux-friendly, quiet logs, full memory control."""
+"""Sovereign Interactive CLI for SAM — Termux-friendly, quiet logs, full memory control."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import atexit
+import contextlib
 import json
 import shlex
+import signal
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -75,6 +77,64 @@ def setup_readline(history_path: Path = HISTORY_PATH) -> bool:
         return False
 
 
+_ACTIVE_STATUS: list[object] = []
+
+
+@contextlib.contextmanager
+def _pause_active_status():
+    """Temporarily pause any active Rich spinner while asking user confirmation."""
+    st = _ACTIVE_STATUS[-1] if _ACTIVE_STATUS else None
+    if st is not None:
+        st.stop()
+    try:
+        yield
+    finally:
+        if st is not None:
+            st.start()
+
+
+@contextlib.contextmanager
+def _sigint_graceful_cancel():
+    """Cancel active asyncio task immediately on first Ctrl+C with clear Rich feedback."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        yield
+        return
+
+    main_task = asyncio.current_task(loop)
+    state = {"count": 0}
+
+    def _on_sigint() -> None:
+        state["count"] += 1
+        if state["count"] == 1:
+            st = _ACTIVE_STATUS[-1] if _ACTIVE_STATUS else None
+            if st is not None:
+                st.stop()
+            console.print(
+                "\n[yellow]⏹ Menghentikan dengan aman (progres tersimpan di SQLite)...[/yellow]"
+            )
+            if main_task is not None and not main_task.done():
+                main_task.cancel()
+        else:
+            console.print("\n[red]Force exit![/red]")
+            raise KeyboardInterrupt
+
+    installed = False
+    try:
+        loop.add_signal_handler(signal.SIGINT, _on_sigint)
+        installed = True
+    except (NotImplementedError, RuntimeError, ValueError):
+        installed = False
+
+    try:
+        yield
+    finally:
+        if installed:
+            with contextlib.suppress(NotImplementedError, RuntimeError):
+                loop.remove_signal_handler(signal.SIGINT)
+
+
 def _is_narrow() -> bool:
     return console.width < 70
 
@@ -85,28 +145,29 @@ def _styled_status(status: str) -> str:
 
 
 def _prompt_approval(task: TaskRecord, plan: ExecutionPlan) -> bool:
-    console.print(
-        Panel(
-            plan.summary or "(no summary)",
-            title=f"Izin Eksekusi (~{plan.estimated_calls} call)",
-            border_style="yellow",
+    with _pause_active_status():
+        console.print(
+            Panel(
+                plan.summary or "(no summary)",
+                title=f"Izin Eksekusi (~{plan.estimated_calls} call)",
+                border_style="yellow",
+            )
         )
-    )
-    if _is_narrow():
-        for sub in plan.subtasks:
-            deps = f" (tunggu {','.join(str(d) for d in sub.depends_on)})" if sub.depends_on else ""
-            console.print(f"  [cyan]{sub.seq}.[/cyan] [magenta][{sub.worker_type}][/magenta] {sub.title}{deps}")
-    else:
-        table = Table(title=f"Rencana — {task.id}")
-        table.add_column("Seq", justify="right", style="cyan")
-        table.add_column("Worker", style="magenta")
-        table.add_column("Title", style="bold")
-        table.add_column("Deps", style="dim")
-        for sub in plan.subtasks:
-            deps = ",".join(str(d) for d in sub.depends_on) if sub.depends_on else "-"
-            table.add_row(str(sub.seq), sub.worker_type, sub.title, deps)
-        console.print(table)
-    return Confirm.ask("Lanjutkan eksekusi?", default=True)
+        if _is_narrow():
+            for sub in plan.subtasks:
+                deps = f" (tunggu {','.join(str(d) for d in sub.depends_on)})" if sub.depends_on else ""
+                console.print(f"  [cyan]{sub.seq}.[/cyan] [magenta][{sub.worker_type}][/magenta] {sub.title}{deps}")
+        else:
+            table = Table(title=f"Rencana — {task.id}")
+            table.add_column("Seq", justify="right", style="cyan")
+            table.add_column("Worker", style="magenta")
+            table.add_column("Title", style="bold")
+            table.add_column("Deps", style="dim")
+            for sub in plan.subtasks:
+                deps = ",".join(str(d) for d in sub.depends_on) if sub.depends_on else "-"
+                table.add_row(str(sub.seq), sub.worker_type, sub.title, deps)
+            console.print(table)
+        return Confirm.ask("Lanjutkan eksekusi?", default=True)
 
 
 def _render_colored_diff(diff_text: str, *, max_lines: int = 60) -> Text:
@@ -129,31 +190,32 @@ def _render_colored_diff(diff_text: str, *, max_lines: int = 60) -> Text:
 
 
 def _prompt_build_approval(action_kind: str, detail: str, preview: PatchPreview | None) -> bool:
-    if preview is not None and preview.diff:
-        console.print(
-            Panel(
-                _render_colored_diff(preview.diff),
-                title=f"Diff [{action_kind}] {detail}",
-                border_style="yellow",
+    with _pause_active_status():
+        if preview is not None and preview.diff:
+            console.print(
+                Panel(
+                    _render_colored_diff(preview.diff),
+                    title=f"Diff [{action_kind}] {escape(detail)}",
+                    border_style="yellow",
+                )
             )
-        )
-    elif preview is not None and preview.is_new_file:
-        console.print(
-            Panel(
-                f"File baru: [bold]{escape(preview.rel_path)}[/bold] ({len(preview.new_text)} chars)",
-                title=f"Izin [{action_kind}]",
-                border_style="yellow",
+        elif preview is not None and preview.is_new_file:
+            console.print(
+                Panel(
+                    f"File baru: [bold]{escape(preview.rel_path)}[/bold] ({len(preview.new_text)} chars)",
+                    title=f"Izin [{action_kind}]",
+                    border_style="yellow",
+                )
             )
-        )
-    else:
-        console.print(
-            Panel(
-                f"[bold]{escape(detail)}[/bold]",
-                title=f"Izin [{action_kind}]",
-                border_style="yellow",
+        else:
+            console.print(
+                Panel(
+                    f"[bold]{escape(detail)}[/bold]",
+                    title=f"Izin [{action_kind}]",
+                    border_style="yellow",
+                )
             )
-        )
-    return Confirm.ask("Izinkan aksi ini?", default=True)
+        return Confirm.ask("Izinkan aksi ini?", default=True)
 
 
 def _render_build_result(result: BuildResult) -> None:
@@ -623,9 +685,26 @@ def _render_doctor(settings: Settings, *, show_mcp_config: bool = False) -> int:
     return 1 if has_fail else 0
 
 
-def _print_quick_menu() -> None:
+def _print_quick_menu(
+    runtime: SAMRuntime | None = None,
+    *,
+    build_mode: str = "safe",
+    build_dir: Path | str = Path("workspace"),
+) -> None:
+    status_strip = ""
+    if runtime is not None:
+        bq = runtime.rate_limiter.get_quota_status("brain")
+        hq = runtime.rate_limiter.get_quota_status("hands")
+        mem = runtime.icm_store.get_stats()
+        status_strip = (
+            f"[dim]Brain:[/dim] [cyan]{escape(str(bq['model']))}[/cyan] ({bq['remaining_requests']}/{bq['rpd_limit']} RPD)  •  "
+            f"[dim]Hands:[/dim] [cyan]{escape(str(hq['model']))}[/cyan] ({hq['remaining_requests']} RPD)\n"
+            f"[dim]ICM:[/dim] {mem['entities']} ent / {mem['knowledge_items']} notes  •  "
+            f"[dim]Build:[/dim] [magenta]{build_mode}[/magenta] @ {escape(str(build_dir))}\n\n"
+        )
     console.print(
         Panel(
+            f"{status_strip}"
             "[bold]Menu Cepat (ketik angka/huruf, /perintah, atau langsung tujuanmu):[/bold]\n"
             "  [cyan]1[/cyan] Tugas baru (Deep)  [cyan]2[/cyan] Tanya cepat (Fast)\n"
             "  [cyan]3[/cyan] Daftar tugas       [cyan]4[/cyan] Resume\n"
@@ -647,9 +726,9 @@ def _read_line(prompt_text: str) -> str:
 
 async def _run_interactive(runtime: SAMRuntime) -> None:
     setup_readline()
-    _print_quick_menu()
     build_mode = runtime.settings.build_default_mode
     build_dir = runtime.settings.build_workspace_dir
+    _print_quick_menu(runtime, build_mode=build_mode, build_dir=build_dir)
     if runtime.recovery_summary["recovered_subtasks"] > 0:
         console.print(
             f"[yellow]Memulihkan {runtime.recovery_summary['recovered_subtasks']} "
@@ -669,206 +748,248 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
             console.print("[dim]Sampai jumpa.[/dim]")
             return
         if raw in {"/help", "/menu", "?"}:
-            _print_quick_menu()
+            _print_quick_menu(runtime, build_mode=build_mode, build_dir=build_dir)
             continue
 
-        if raw == "1":
-            try:
-                goal = _read_line("Tujuan Deep> ")
-            except (EOFError, KeyboardInterrupt):
+        try:
+            if raw == "1":
+                try:
+                    goal = _read_line("Tujuan Deep> ")
+                except (EOFError, KeyboardInterrupt):
+                    continue
+                if not goal:
+                    continue
+                raw = goal
+            elif raw == "2":
+                try:
+                    q = _read_line("Tanya Cepat> ")
+                except (EOFError, KeyboardInterrupt):
+                    continue
+                if not q:
+                    continue
+                raw = f"/ask {q}"
+            elif raw == "3" or raw == "/tasks":
+                _render_tasks(runtime)
                 continue
-            if not goal:
+            elif raw == "4":
+                raw = "/resume"
+            elif raw == "5":
+                try:
+                    q = _read_line("Kata kunci memori (Enter = semua)> ")
+                except (EOFError, KeyboardInterrupt):
+                    continue
+                with _sigint_graceful_cancel():
+                    await _render_memory(runtime, q)
                 continue
-            raw = goal
-        elif raw == "2":
-            try:
-                q = _read_line("Tanya Cepat> ")
-            except (EOFError, KeyboardInterrupt):
+            elif raw == "6" or raw == "/quota":
+                _render_quota(runtime)
                 continue
-            if not q:
+            elif raw == "7" or raw == "/backfill":
+                with _sigint_graceful_cancel():
+                    with console.status("[cyan]Membuat vector Gemini Embedding 2...[/cyan]") as st:
+                        _ACTIVE_STATUS.append(st)
+                        try:
+                            res = await backfill_embeddings(runtime)
+                        finally:
+                            _ACTIVE_STATUS.pop()
+                if res["skipped"]:
+                    console.print("[yellow]Embedding sedang nonaktif di .env.[/yellow]")
+                else:
+                    console.print(
+                        f"[green]Backfill selesai:[/green] "
+                        f"+{res['entities']} entity, +{res['knowledge']} knowledge."
+                    )
                 continue
-            raw = f"/ask {q}"
-        elif raw == "3" or raw == "/tasks":
-            _render_tasks(runtime)
-            continue
-        elif raw == "4":
-            raw = "/resume"
-        elif raw == "5":
-            try:
-                q = _read_line("Kata kunci memori (Enter = semua)> ")
-            except (EOFError, KeyboardInterrupt):
-                continue
-            await _render_memory(runtime, q)
-            continue
-        elif raw == "6" or raw == "/quota":
-            _render_quota(runtime)
-            continue
-        elif raw == "7" or raw == "/backfill":
-            with console.status("[cyan]Membuat vector Gemini Embedding 2...[/cyan]"):
-                res = await backfill_embeddings(runtime)
-            if res["skipped"]:
-                console.print("[yellow]Embedding sedang nonaktif di .env.[/yellow]")
-            else:
-                console.print(
-                    f"[green]Backfill selesai:[/green] "
-                    f"+{res['entities']} entity, +{res['knowledge']} knowledge."
+            elif raw == "8" or raw == "/web":
+                from sam.web.server import run_dashboard
+
+                run_dashboard(
+                    runtime.settings,
+                    on_start=lambda url: console.print(
+                        f"[green]Dashboard aktif:[/green] [bold cyan]{url}[/bold cyan] "
+                        "[dim](Ctrl+C kembali ke CLI)[/dim]"
+                    ),
                 )
-            continue
-        elif raw == "8" or raw == "/web":
-            from sam.web.server import run_dashboard
-
-            run_dashboard(
-                runtime.settings,
-                on_start=lambda url: console.print(
-                    f"[green]Dashboard aktif:[/green] [bold cyan]{url}[/bold cyan] "
-                    "[dim](Ctrl+C kembali ke CLI)[/dim]"
-                ),
-            )
-            continue
-        elif raw == "9":
-            path = backup_database(runtime.settings.db_path, "backups")
-            console.print(f"[green]Backup tersimpan:[/green] {path}")
-            continue
-        elif raw.lower() == "c":
-            try:
-                coding_task = _read_line(f"Tugas Coding ({build_mode} @ {build_dir})> ")
-            except (EOFError, KeyboardInterrupt):
                 continue
-            if not coding_task:
+            elif raw == "9":
+                path = backup_database(runtime.settings.db_path, "backups")
+                console.print(f"[green]Backup tersimpan:[/green] {path}")
                 continue
-            raw = f"/code {coding_task}"
+            elif raw.lower() == "c":
+                try:
+                    coding_task = _read_line(f"Tugas Coding ({build_mode} @ {build_dir})> ")
+                except (EOFError, KeyboardInterrupt):
+                    continue
+                if not coding_task:
+                    continue
+                raw = f"/code {coding_task}"
 
-        if raw == "/mode" or raw.startswith("/mode "):
-            arg = raw[len("/mode") :].strip().lower()
-            if not arg:
+            if raw == "/mode" or raw.startswith("/mode "):
+                arg = raw[len("/mode") :].strip().lower()
+                if not arg:
+                    console.print(
+                        f"Build mode aktif: [cyan]{build_mode}[/cyan] @ [bold]{build_dir}[/bold] "
+                        f"(pilihan: {', '.join(ALLOWED_BUILD_MODES)})"
+                    )
+                elif arg in ALLOWED_BUILD_MODES:
+                    build_mode = arg
+                    console.print(f"[green]Build mode diubah ke:[/green] [cyan]{build_mode}[/cyan]")
+                else:
+                    console.print(f"[red]Mode tidak dikenal.[/red] Pilih: {', '.join(ALLOWED_BUILD_MODES)}")
+                continue
+
+            if raw == "/code" or raw.startswith("/code "):
+                task_arg = raw[len("/code") :].strip()
+                if not task_arg:
+                    console.print("[red]Pakai: /code <tugas coding>[/red]")
+                    continue
+                with _sigint_graceful_cancel():
+                    await _run_build_session(
+                        runtime,
+                        task_arg,
+                        workspace_dir=build_dir,
+                        mode=build_mode,
+                        tier=runtime.settings.build_model_tier,
+                        max_steps=runtime.settings.build_max_steps,
+                        auto_approve=False,
+                        remember=True,
+                    )
+                continue
+
+            if raw == "/undo":
+                _handle_undo(runtime.settings, workspace_dir=build_dir)
+                continue
+
+            if raw == "/verify" or raw.startswith("/verify "):
+                arg = raw[len("/verify") :].strip()
+                _handle_verify(build_dir, arg, undo_dir=runtime.settings.db_path.parent / "undo")
+                continue
+
+            if raw == "/doctor":
+                _render_doctor(runtime.settings)
+                continue
+
+            if raw.startswith("/ask "):
+                q = raw[len("/ask ") :].strip()
+                with _sigint_graceful_cancel():
+                    with console.status("[cyan]Fast mode...[/cyan]") as st:
+                        _ACTIVE_STATUS.append(st)
+                        try:
+                            ans = await answer_fast(runtime, q)
+                        finally:
+                            _ACTIVE_STATUS.pop()
+                badge = "ICM+Model" if ans.memory_used else "Model"
                 console.print(
-                    f"Build mode aktif: [cyan]{build_mode}[/cyan] @ [bold]{build_dir}[/bold] "
-                    f"(pilihan: {', '.join(ALLOWED_BUILD_MODES)})"
+                    Panel(Markdown(ans.text), title=f"Fast Answer [{badge} • {ans.model}]", border_style="green")
                 )
-            elif arg in ALLOWED_BUILD_MODES:
-                build_mode = arg
-                console.print(f"[green]Build mode diubah ke:[/green] [cyan]{build_mode}[/cyan]")
-            else:
-                console.print(f"[red]Mode tidak dikenal.[/red] Pilih: {', '.join(ALLOWED_BUILD_MODES)}")
-            continue
-
-        if raw == "/code" or raw.startswith("/code "):
-            task_arg = raw[len("/code") :].strip()
-            if not task_arg:
-                console.print("[red]Pakai: /code <tugas coding>[/red]")
                 continue
-            await _run_build_session(
-                runtime,
-                task_arg,
-                workspace_dir=build_dir,
-                mode=build_mode,
-                tier=runtime.settings.build_model_tier,
-                max_steps=runtime.settings.build_max_steps,
-                auto_approve=False,
-                remember=True,
-            )
-            continue
 
-        if raw == "/undo":
-            _handle_undo(runtime.settings, workspace_dir=build_dir)
-            continue
-
-        if raw == "/verify" or raw.startswith("/verify "):
-            arg = raw[len("/verify") :].strip()
-            _handle_verify(build_dir, arg, undo_dir=runtime.settings.db_path.parent / "undo")
-            continue
-
-        if raw == "/doctor":
-            _render_doctor(runtime.settings)
-            continue
-
-        if raw.startswith("/ask "):
-            q = raw[len("/ask ") :].strip()
-            with console.status("[cyan]Fast mode...[/cyan]"):
-                ans = await answer_fast(runtime, q)
-            badge = "ICM+Model" if ans.memory_used else "Model"
-            console.print(Panel(Markdown(ans.text), title=f"Fast Answer [{badge} • {ans.model}]", border_style="green"))
-            continue
-
-        if raw.startswith("/memory"):
-            await _render_memory(runtime, raw[len("/memory") :].strip())
-            continue
-
-        if raw.startswith("/skills") or raw.startswith("/skill "):
-            arg = raw.split(maxsplit=1)[1].strip() if len(raw.split(maxsplit=1)) > 1 else ""
-            _render_skills(arg)
-            continue
-
-        if raw.startswith("/forget"):
-            arg = raw[len("/forget") :].strip()
-            if arg in {"--all", "all"}:
-                _handle_forget(runtime, "", forget_all=True, assume_yes=False)
-            else:
-                _handle_forget(runtime, arg, forget_all=False, assume_yes=False)
-            continue
-
-        if raw.startswith("/export"):
-            parts = shlex.split(raw)
-            dest = parts[1] if len(parts) >= 2 else "exports/obsidian"
-            stats = runtime.icm_store.export_obsidian_vault(dest)
-            console.print(
-                f"[green]Export Obsidian selesai:[/green] {dest} "
-                f"({stats['entities_exported']} files, {stats['relations_exported']} relasi)."
-            )
-            continue
-
-        if raw.startswith("/ingest"):
-            parts = shlex.split(raw)
-            inbox = parts[1] if len(parts) >= 2 else "inbox"
-            with console.status(f"[cyan]Menyerap file dari {inbox}/...[/cyan]"):
-                stats = await ingest_directory(runtime, inbox)
-            console.print(
-                f"[green]Ingest selesai:[/green] {stats['files_processed']} file diproses, "
-                f"+{stats['entities_upserted']} entity, +{stats['knowledge_added']} notes."
-            )
-            continue
-
-        if raw.startswith("/show"):
-            parts = shlex.split(raw)
-            if len(parts) < 2:
-                console.print("[red]Pakai: /show <task_id>[/red]")
+            if raw.startswith("/memory"):
+                with _sigint_graceful_cancel():
+                    await _render_memory(runtime, raw[len("/memory") :].strip())
                 continue
-            task = runtime.state_manager.get_task(parts[1])
-            if task is None:
-                console.print(f"[red]Task tidak ditemukan: {parts[1]}[/red]")
-            else:
-                _render_task(runtime, task)
-            continue
 
-        if raw.startswith("/resume"):
-            parts = shlex.split(raw)
-            targets = (
-                [parts[1]]
-                if len(parts) >= 2
-                else [t.id for t in runtime.state_manager.list_resumable_tasks()]
-            )
-            if not targets:
-                console.print("[dim]Tidak ada tugas yang perlu dilanjutkan.[/dim]")
+            if raw.startswith("/skills") or raw.startswith("/skill "):
+                arg = raw.split(maxsplit=1)[1].strip() if len(raw.split(maxsplit=1)) > 1 else ""
+                _render_skills(arg)
                 continue
-            for tid in targets:
-                with console.status(f"[cyan]Melanjutkan {tid}...[/cyan]") as st:
-                    with runtime.orchestrator.event_callback(lambda msg, s=st: s.update(f"[cyan]{msg}[/cyan]")):
-                        task = await runtime.orchestrator.resume_task(tid)
-                _render_task(runtime, task)
-            continue
 
-        if raw.startswith("/backup"):
-            parts = shlex.split(raw)
-            dest_dir = parts[1] if len(parts) >= 2 else "backups"
-            path = backup_database(runtime.settings.db_path, dest_dir)
-            console.print(f"[green]Backup tersimpan:[/green] {path}")
-            continue
+            if raw.startswith("/forget"):
+                arg = raw[len("/forget") :].strip()
+                if arg in {"--all", "all"}:
+                    _handle_forget(runtime, "", forget_all=True, assume_yes=False)
+                else:
+                    _handle_forget(runtime, arg, forget_all=False, assume_yes=False)
+                continue
 
-        goal = raw[len("/run") :].strip() if raw.startswith("/run ") else raw
-        with console.status("[cyan]SAM sedang bekerja...[/cyan]") as st:
-            with runtime.orchestrator.event_callback(lambda msg, s=st: s.update(f"[cyan]{msg}[/cyan]")):
-                task = await runtime.orchestrator.run_goal(goal)
-        _render_task(runtime, task)
+            if raw.startswith("/export"):
+                parts = shlex.split(raw)
+                dest = parts[1] if len(parts) >= 2 else "exports/obsidian"
+                stats = runtime.icm_store.export_obsidian_vault(dest)
+                console.print(
+                    f"[green]Export Obsidian selesai:[/green] {dest} "
+                    f"({stats['entities_exported']} files, {stats['relations_exported']} relasi)."
+                )
+                continue
+
+            if raw.startswith("/ingest"):
+                parts = shlex.split(raw)
+                inbox = parts[1] if len(parts) >= 2 else "inbox"
+                with _sigint_graceful_cancel():
+                    with console.status(f"[cyan]Menyerap file dari {inbox}/...[/cyan]") as st:
+                        _ACTIVE_STATUS.append(st)
+                        try:
+                            stats = await ingest_directory(runtime, inbox)
+                        finally:
+                            _ACTIVE_STATUS.pop()
+                console.print(
+                    f"[green]Ingest selesai:[/green] {stats['files_processed']} file diproses, "
+                    f"+{stats['entities_upserted']} entity, +{stats['knowledge_added']} notes."
+                )
+                continue
+
+            if raw.startswith("/show"):
+                parts = shlex.split(raw)
+                if len(parts) < 2:
+                    console.print("[red]Pakai: /show <task_id>[/red]")
+                    continue
+                task = runtime.state_manager.get_task(parts[1])
+                if task is None:
+                    console.print(f"[red]Task tidak ditemukan: {parts[1]}[/red]")
+                else:
+                    _render_task(runtime, task)
+                continue
+
+            if raw.startswith("/resume"):
+                parts = shlex.split(raw)
+                targets = (
+                    [parts[1]]
+                    if len(parts) >= 2
+                    else [t.id for t in runtime.state_manager.list_resumable_tasks()]
+                )
+                if not targets:
+                    console.print("[dim]Tidak ada tugas yang perlu dilanjutkan.[/dim]")
+                    continue
+                with _sigint_graceful_cancel():
+                    for tid in targets:
+                        with console.status(f"[cyan]Melanjutkan {tid}...[/cyan]") as st:
+                            _ACTIVE_STATUS.append(st)
+                            try:
+                                with runtime.orchestrator.event_callback(
+                                    lambda msg, s=st: s.update(f"[cyan]{escape(msg)}[/cyan]")
+                                ):
+                                    task = await runtime.orchestrator.resume_task(tid)
+                            finally:
+                                _ACTIVE_STATUS.pop()
+                        _render_task(runtime, task)
+                continue
+
+            if raw.startswith("/backup"):
+                parts = shlex.split(raw)
+                dest_dir = parts[1] if len(parts) >= 2 else "backups"
+                path = backup_database(runtime.settings.db_path, dest_dir)
+                console.print(f"[green]Backup tersimpan:[/green] {path}")
+                continue
+
+            goal = raw[len("/run") :].strip() if raw.startswith("/run ") else raw
+            with _sigint_graceful_cancel():
+                with console.status("[cyan]SAM sedang bekerja...[/cyan]") as st:
+                    _ACTIVE_STATUS.append(st)
+                    try:
+                        with runtime.orchestrator.event_callback(
+                            lambda msg, s=st: s.update(f"[cyan]{escape(msg)}[/cyan]")
+                        ):
+                            task = await runtime.orchestrator.run_goal(goal)
+                    finally:
+                        _ACTIVE_STATUS.pop()
+            _render_task(runtime, task)
+        except asyncio.CancelledError:
+            cur_task = asyncio.current_task()
+            if cur_task is not None and hasattr(cur_task, "uncancel"):
+                cur_task.uncancel()
+            console.print("[yellow]Dibatalkan. Kembali ke sam> (progres aman tersimpan di SQLite).[/yellow]")
+        except Exception as exc:
+            console.print(Panel(Text(str(exc)), title="Error", border_style="red"))
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -998,106 +1119,109 @@ async def _dispatch(args: argparse.Namespace) -> int:
         return 0
 
     callback = None if getattr(args, "yes", False) else _prompt_approval
+    build_callback = None if getattr(args, "yes", False) else _prompt_build_approval
 
     async with build_sam_runtime(
         settings=settings,
         approval_callback=callback,
+        build_approval_callback=build_callback,
         on_event=lambda msg: console.print(msg, style="dim", markup=False),
     ) as runtime:
         if args.command is None:
             await _run_interactive(runtime)
             return 0
-        if args.command == "run":
-            task = await runtime.orchestrator.run_goal(args.goal, auto_approve=args.yes)
-            _render_task(runtime, task)
-            return 0 if task.status in {TaskStatus.COMPLETED, TaskStatus.WAITING_QUOTA, TaskStatus.AWAITING_APPROVAL} else 1
-        if args.command == "ask":
-            with console.status("[cyan]Fast mode...[/cyan]"):
-                ans = await answer_fast(runtime, args.question)
-            badge = "ICM+Model" if ans.memory_used else "Model"
-            console.print(Panel(Markdown(ans.text), title=f"Fast Answer [{badge} • {ans.model}]", border_style="green"))
-            return 0
-        if args.command == "tasks":
-            _render_tasks(runtime)
-            return 0
-        if args.command == "resume":
-            targets = (
-                [args.task_id]
-                if args.task_id
-                else [t.id for t in runtime.state_manager.list_resumable_tasks()]
-            )
-            if not targets:
-                console.print("[dim]Tidak ada tugas yang perlu dilanjutkan.[/dim]")
-                return 0
-            for tid in targets:
-                task = await runtime.orchestrator.resume_task(tid, auto_approve=args.yes)
+        with _sigint_graceful_cancel():
+            if args.command == "run":
+                task = await runtime.orchestrator.run_goal(args.goal, auto_approve=args.yes)
                 _render_task(runtime, task)
-            return 0
-        if args.command == "show":
-            task = runtime.state_manager.get_task(args.task_id)
-            if task is None:
-                console.print(f"[red]Task tidak ditemukan: {args.task_id}[/red]")
-                return 1
-            _render_task(runtime, task)
-            return 0
-        if args.command == "memory":
-            await _render_memory(runtime, " ".join(args.query))
-            return 0
-        if args.command == "forget":
-            return _handle_forget(
-                runtime,
-                args.target,
-                forget_all=args.all,
-                assume_yes=args.yes,
-            )
-        if args.command == "export":
-            stats = runtime.icm_store.export_obsidian_vault(args.dest_dir)
-            console.print(
-                f"[green]Export Obsidian selesai:[/green] {args.dest_dir} "
-                f"({stats['entities_exported']} files, {stats['relations_exported']} relasi)."
-            )
-            return 0
-        if args.command == "ingest":
-            with console.status(f"[cyan]Menyerap file dari {args.inbox_dir}/...[/cyan]"):
-                stats = await ingest_directory(
+                return 0 if task.status in {TaskStatus.COMPLETED, TaskStatus.WAITING_QUOTA, TaskStatus.AWAITING_APPROVAL} else 1
+            if args.command == "ask":
+                with console.status("[cyan]Fast mode...[/cyan]"):
+                    ans = await answer_fast(runtime, args.question)
+                badge = "ICM+Model" if ans.memory_used else "Model"
+                console.print(Panel(Markdown(ans.text), title=f"Fast Answer [{badge} • {ans.model}]", border_style="green"))
+                return 0
+            if args.command == "tasks":
+                _render_tasks(runtime)
+                return 0
+            if args.command == "resume":
+                targets = (
+                    [args.task_id]
+                    if args.task_id
+                    else [t.id for t in runtime.state_manager.list_resumable_tasks()]
+                )
+                if not targets:
+                    console.print("[dim]Tidak ada tugas yang perlu dilanjutkan.[/dim]")
+                    return 0
+                for tid in targets:
+                    task = await runtime.orchestrator.resume_task(tid, auto_approve=args.yes)
+                    _render_task(runtime, task)
+                return 0
+            if args.command == "show":
+                task = runtime.state_manager.get_task(args.task_id)
+                if task is None:
+                    console.print(f"[red]Task tidak ditemukan: {args.task_id}[/red]")
+                    return 1
+                _render_task(runtime, task)
+                return 0
+            if args.command == "memory":
+                await _render_memory(runtime, " ".join(args.query))
+                return 0
+            if args.command == "forget":
+                return _handle_forget(
                     runtime,
-                    args.inbox_dir,
-                    move_processed=not args.keep,
+                    args.target,
+                    forget_all=args.all,
+                    assume_yes=args.yes,
                 )
-            console.print(
-                f"[green]Ingest selesai:[/green] {stats['files_processed']} file diproses, "
-                f"+{stats['entities_upserted']} entity, +{stats['knowledge_added']} notes."
-            )
-            return 0
-        if args.command == "quota":
-            _render_quota(runtime)
-            return 0
-        if args.command == "backfill":
-            with console.status("[cyan]Membuat vector Gemini Embedding 2...[/cyan]"):
-                res = await backfill_embeddings(runtime, limit=args.limit)
-            if res["skipped"]:
-                console.print("[yellow]Embedding sedang nonaktif di .env.[/yellow]")
-            else:
+            if args.command == "export":
+                stats = runtime.icm_store.export_obsidian_vault(args.dest_dir)
                 console.print(
-                    f"[green]Backfill selesai:[/green] "
-                    f"+{res['entities']} entity, +{res['knowledge']} knowledge."
+                    f"[green]Export Obsidian selesai:[/green] {args.dest_dir} "
+                    f"({stats['entities_exported']} files, {stats['relations_exported']} relasi)."
                 )
-            return 0
-        if args.command == "code":
-            ws_dir = Path(args.workspace_dir) if args.workspace_dir else settings.build_workspace_dir
-            mode = args.mode or settings.build_default_mode
-            tier = args.tier or settings.build_model_tier
-            steps = args.steps or settings.build_max_steps
-            return await _run_build_session(
-                runtime,
-                args.task,
-                workspace_dir=ws_dir,
-                mode=mode,
-                tier=tier,
-                max_steps=steps,
-                auto_approve=args.yes,
-                remember=not args.no_remember,
-            )
+                return 0
+            if args.command == "ingest":
+                with console.status(f"[cyan]Menyerap file dari {args.inbox_dir}/...[/cyan]"):
+                    stats = await ingest_directory(
+                        runtime,
+                        args.inbox_dir,
+                        move_processed=not args.keep,
+                    )
+                console.print(
+                    f"[green]Ingest selesai:[/green] {stats['files_processed']} file diproses, "
+                    f"+{stats['entities_upserted']} entity, +{stats['knowledge_added']} notes."
+                )
+                return 0
+            if args.command == "quota":
+                _render_quota(runtime)
+                return 0
+            if args.command == "backfill":
+                with console.status("[cyan]Membuat vector Gemini Embedding 2...[/cyan]"):
+                    res = await backfill_embeddings(runtime, limit=args.limit)
+                if res["skipped"]:
+                    console.print("[yellow]Embedding sedang nonaktif di .env.[/yellow]")
+                else:
+                    console.print(
+                        f"[green]Backfill selesai:[/green] "
+                        f"+{res['entities']} entity, +{res['knowledge']} knowledge."
+                    )
+                return 0
+            if args.command == "code":
+                ws_dir = Path(args.workspace_dir) if args.workspace_dir else settings.build_workspace_dir
+                mode = args.mode or settings.build_default_mode
+                tier = args.tier or settings.build_model_tier
+                steps = args.steps or settings.build_max_steps
+                return await _run_build_session(
+                    runtime,
+                    args.task,
+                    workspace_dir=ws_dir,
+                    mode=mode,
+                    tier=tier,
+                    max_steps=steps,
+                    auto_approve=args.yes,
+                    remember=not args.no_remember,
+                )
     return 0
 
 
@@ -1107,7 +1231,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return asyncio.run(_dispatch(args))
     except KeyboardInterrupt:
-        console.print("\n[yellow]Dihentikan. Progres tetap aman tersimpan di SQLite.[/yellow]")
+        console.print("\n[yellow]⏹ Dihentikan. Progres tetap aman tersimpan di SQLite.[/yellow]")
+        return 130
+    except asyncio.CancelledError:
         return 130
     except Exception as exc:
         console.print(f"[bold red]Error:[/bold red] {exc}")

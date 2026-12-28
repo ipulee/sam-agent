@@ -10,7 +10,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import contextlib
+import time
+
 from sam.config import ModelTierConfig, Settings
+from sam.core.db import get_connection
 from sam.core.state_manager import StateManager, SubtaskStatus, TaskStatus
 from sam.memory.icm_store import ICMStore
 from sam.web.server import create_dashboard_server
@@ -102,9 +106,25 @@ class TestWebDashboard(unittest.TestCase):
         self.assertEqual(len(mem["triples"]), 1)
         self.assertEqual(mem["triples"][0]["relation"], "USES")
 
+        with contextlib.closing(get_connection(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO api_model_health (model, consecutive_failures, cooldown_until, last_error, updated_at)
+                    VALUES (?, 2, ?, '503', ?)
+                    """,
+                    ("gemma-4-26b-a4b-it", time.time() + 120, time.time()),
+                )
+
         _, quota_raw = self._get("/api/quota")
         quota = json.loads(quota_raw)
         self.assertEqual(len(quota["tiers"]), 2)
+        self.assertIn("embedding", quota)
+        self.assertEqual(quota["embedding"]["model"], "gemini-embedding-2")
+        cooldown_models = {m["model"]: m for m in quota["models"]}
+        self.assertIn("gemma-4-26b-a4b-it", cooldown_models)
+        self.assertEqual(cooldown_models["gemma-4-26b-a4b-it"]["state"], "COOLDOWN")
+        self.assertGreater(cooldown_models["gemma-4-26b-a4b-it"]["cooldown_remaining_seconds"], 0)
 
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self._get("/api/tasks/tidak_ada")
