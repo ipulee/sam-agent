@@ -6,6 +6,8 @@ import contextlib
 import sqlite3
 from pathlib import Path
 
+from sam.core.migrations import apply_migrations
+
 SCHEMA_PHASE_1 = """
 CREATE TABLE IF NOT EXISTS api_usage_daily (
     usage_date TEXT NOT NULL,
@@ -192,3 +194,4 @@ def init_db(db_path: Path) -> None:
             conn.executescript(SCHEMA_PHASE_5)
             conn.executescript(SCHEMA_PHASE_6)
             conn.executescript(SCHEMA_V11)
+            apply_migrations(conn)
