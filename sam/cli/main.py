@@ -32,6 +32,7 @@ from sam.core.doctor import build_mcp_client_config, run_doctor_checks
 from sam.core.i18n import t
 from sam.core.logging_setup import configure_logging
 from sam.core.state_manager import TaskRecord, TaskStatus
+from sam.memory.dream import run_dream_cycle, undo_dream_run
 from sam.memory.ingest import ingest_directory
 from sam.skills.loader import discover_skills, list_skill_resources, load_skill_body
 from sam.tools.workspace import PatchPreview, WorkspaceSandbox, WorkspaceSecurityError
@@ -313,6 +314,38 @@ def _handle_undo(settings: Settings, *, workspace_dir: Path) -> int:
             f"File baru dihapus: {', '.join(undone.deleted_files) or '-'}",
             title="Rollback /undo Selesai",
             border_style="green",
+        )
+    )
+    return 0
+
+
+def _handle_dream(settings: Settings, *, dry_run: bool = False, undo: bool = False) -> int:
+    if undo:
+        res = undo_dream_run(settings.db_path)
+        if not res["run_id"]:
+            console.print("[dim]No reversible dream run found.[/dim]")
+            return 0
+        console.print(
+            Panel(
+                f"Run ID: [cyan]{res['run_id']}[/cyan]\nRestored items: {res['restored']}",
+                title="Dream Undo Complete",
+                border_style="green",
+            )
+        )
+        return 0
+
+    report = run_dream_cycle(settings.db_path, dry_run=dry_run)
+    tag = " [DRY RUN]" if report.dry_run else ""
+    console.print(
+        Panel(
+            f"Run ID: [cyan]{report.run_id}[/cyan]\n"
+            f"Expired cache pruned: {report.expired_cache_deleted}\n"
+            f"Old logs pruned: {report.old_logs_deleted}\n"
+            f"Duplicate notes archived: {report.duplicate_knowledge_archived}\n"
+            f"Stale entities decayed: {report.entities_decayed}\n"
+            f"Low-conf archived: {report.entities_archived} entities, {report.knowledge_archived} notes",
+            title=f"Memory Dream{tag}",
+            border_style="yellow" if report.dry_run else "green",
         )
     )
     return 0
@@ -892,6 +925,15 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                 _render_doctor(runtime.settings)
                 continue
 
+            if raw == "/dream" or raw.startswith("/dream "):
+                arg = raw[len("/dream") :].strip().lower()
+                _handle_dream(
+                    runtime.settings,
+                    dry_run=("--dry-run" in arg or "dry" in arg),
+                    undo=("--undo" in arg or arg == "undo"),
+                )
+                continue
+
             if raw.startswith("/ask "):
                 q = raw[len("/ask ") :].strip()
                 with _sigint_graceful_cancel():
@@ -1020,8 +1062,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "Command Groups:\n"
         "  Agent : run, ask, tasks, resume, show\n"
         "  Build : code, undo, verify\n"
-        "  Memory: memory, forget, ingest, export, backfill\n"
-        "  System: web, quota, backup, skills, mcp serve, doctor\n\n"
+        "  Memory: memory, forget, ingest, export, backfill, dream\n"
+        "  System: daemon, web, quota, backup, skills, mcp serve, doctor\n\n"
         "Set SAM_LANG=en (default) or SAM_LANG=id in .env."
     )
     parser = argparse.ArgumentParser(
@@ -1105,16 +1147,32 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("target", nargs="?", default="", help="Optional specific .py file")
     p_ver.add_argument("--dir", dest="workspace_dir", default=None, help="Workspace directory")
 
+    p_dream = sub.add_parser("dream", help="Run deterministic 0-LLM memory hygiene cycle")
+    p_dream.add_argument("--dry-run", action="store_true", help="Preview changes without modifying SQLite")
+    p_dream.add_argument("--undo", action="store_true", help="Restore reversible changes from latest dream run")
+
+    p_daemon = sub.add_parser("daemon", help="Run lightweight 24/7 companion loop")
+    p_daemon.add_argument("--interval", type=float, default=300.0, help="Seconds between ticks (default: 300)")
+    p_daemon.add_argument("--inbox", default="inbox", help="Inbox directory to watch")
+    p_daemon.add_argument("--with-web", action="store_true", help="Run Web Dashboard alongside daemon")
+    p_daemon.add_argument("--host", default="127.0.0.1", help="Web host (default: 127.0.0.1)")
+    p_daemon.add_argument("--port", type=int, default=8765, help="Web port (default: 8765)")
+    p_daemon.add_argument("--wake-lock", action="store_true", help="Acquire Termux wake-lock if available")
+    p_daemon.add_argument("--once", action="store_true", help="Run a single tick and exit")
+
     return parser
 
 
 async def _dispatch(args: argparse.Namespace) -> int:
-    needs_api_key = args.command in {None, "run", "ask", "resume", "backfill", "ingest", "code"}
+    needs_api_key = args.command in {None, "run", "ask", "resume", "backfill", "ingest", "code", "daemon"}
     settings = load_settings(require_api_key=needs_api_key)
     configure_logging(log_level=settings.log_level, log_path=settings.db_path.parent / "sam.log")
 
     if args.command == "skills":
         return _render_skills(args.name)
+
+    if args.command == "dream":
+        return _handle_dream(settings, dry_run=args.dry_run, undo=args.undo)
 
     if args.command == "undo":
         ws_dir = Path(args.workspace_dir) if args.workspace_dir else settings.build_workspace_dir
@@ -1254,6 +1312,20 @@ async def _dispatch(args: argparse.Namespace) -> int:
                     max_steps=steps,
                     auto_approve=args.yes,
                     remember=not args.no_remember,
+                )
+            if args.command == "daemon":
+                from sam.core.daemon import run_daemon_loop
+
+                return await run_daemon_loop(
+                    runtime,
+                    interval_seconds=args.interval,
+                    inbox_dir=args.inbox,
+                    with_web=args.with_web,
+                    web_host=args.host,
+                    web_port=args.port,
+                    wake_lock=args.wake_lock,
+                    once=args.once,
+                    on_event=lambda msg: console.print(msg, style="dim", markup=False),
                 )
     return 0
 
