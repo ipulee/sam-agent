@@ -5,6 +5,17 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-12-28
+
+### Fixed
+- **Rich Bracket Stripping in `sam memory` (`sam/cli/main.py`):** Wrapped `MemorySubgraph` output in `rich.text.Text` and escaped query titles so bracketed entity names like `[jsonl_stream.py]` are never stripped as Rich style tags.
+- **Workspace Root Test Discovery in `sam verify` (`sam/cli/main.py`):** Discovers both root `test_*.py` files and `tests/` subdirectories cleanly without skipping root tests when an unrelated `tests/` directory exists.
+- **Honest `MAX_STEPS` Status & Error Visibility (`sam/agents/coder.py`):** Returns `MAX_STEPS` (yellow) instead of `COMPLETED` when `CoderAgent` hits its step limit without calling `finish`, and prints concise `tool_error(...)` reasons in the live meter.
+
+### Changed
+- Added prompt rules in `sam/agents/coder.py` forbidding redundant `read_file` right after `write_file` and skipping `unittest` on pure markdown/text tasks.
+- Bumped package version to `1.3.2` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [1.3.1] - 2026-12-28
 
 ### Fixed
