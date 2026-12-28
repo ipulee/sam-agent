@@ -5,6 +5,22 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-28
+
+### Fixed
+- **Interactive `CoderWorker` Approvals (`sam/cli/main.py`):** Passed `build_approval_callback` into `build_sam_runtime()` for `sam run` without `--yes` (fixing blocked `write_file` actions inside `CoderWorker`) and paused active Rich spinners during `Y/N` prompts.
+- **1x `Ctrl+C` Graceful Cancellation (`sam/cli/main.py`):** Added `_sigint_graceful_cancel()` so the first `Ctrl+C` immediately cancels active async requests with a clear Rich status message (returning cleanly to `sam>` in interactive mode or exiting with progress saved in SQLite).
+- **Rich Markup & Loop Resilience (`sam/cli/main.py`):** Escaped filenames in diff panel titles and added per-command `try/except` error boundaries in `_run_interactive()`.
+- **Fast Workspace Listing (`sam/tools/workspace.py`):** Replaced `rglob("*")` with `os.walk` directory pruning so `.git`, `.venv`, `node_modules`, and `data` are skipped immediately.
+
+### Added
+- **Interactive Status Strip (`sam/cli/main.py`):** Compact Brain/Hands quota, ICM stats, and Build Mode summary shown on CLI startup and `/help`.
+- **Web Dashboard Quota Parity (`sam/web/server.py`, `sam/web/static/index.html`):** Added `COOLDOWN` health badges (`api_model_health`) and the `EMBEDDING` quota progress bar to match `sam quota`.
+
+### Changed
+- Reinforced `patch_file`-first instruction for small edits in `sam/agents/coder.py`.
+- Bumped package version to `1.3.1` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [1.3.0] - 2026-12-28
 
 ### Added

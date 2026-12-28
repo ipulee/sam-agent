@@ -2,7 +2,7 @@
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Tests](https://github.com/ipulee/sam-agent/actions/workflows/tests.yml/badge.svg)
-![Version](https://img.shields.io/badge/version-1.3.0-cyan)
+![Version](https://img.shields.io/badge/version-1.3.1-cyan)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![RAM: ~25-60MB](https://img.shields.io/badge/RAM-~25--60MB-brightgreen)
 
@@ -15,7 +15,7 @@ Built specifically to run smoothly on **free-tier Gemini / Gemma 4 APIs** and lo
 ## Key Features
 
 - **Manager–Worker Orchestration (Mini-DAG):**
-  `ManagerAgent` decomposes complex goals into dependency-aware subtasks (`researcher`, `summarizer`, `writer`) and synthesizes the final response.
+  `ManagerAgent` decomposes complex goals into dependency-aware subtasks (`researcher`, `summarizer`, `writer`, `coder`) and synthesizes the final response.
 - **Armored Free-Tier `RateLimitManager`:**
   - Single-door gateway enforcing sliding-window **RPM & TPM** limits.
   - Persistent daily **RPD** tracking per tier and per model in SQLite.
@@ -48,7 +48,7 @@ flowchart TD
     U["User Goal (CLI / Resume)"] --> O["Orchestrator"]
     O <-->|"2-hop Hybrid Recall"| M[("ICM Memory (SQLite)<br/>Entities • Relations • FTS5 • Vectors")]
     O --> MG["ManagerAgent<br/>(brain tier)"]
-    MG -->|"DAG Subtasks"| W["Workers (hands tier)<br/>Researcher • Summarizer • Writer"]
+    MG -->|"DAG Subtasks"| W["Workers (hands/brain tiers)<br/>Researcher • Summarizer • Writer • Coder"]
     W -->|"Evidence"| MG
     MG -->|"Final Draft"| C["CriticAgent<br/>(hands tier)"]
     C -->|"Verified Facts"| CUR["MemoryCurator"]
