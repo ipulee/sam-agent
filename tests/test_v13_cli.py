@@ -8,7 +8,11 @@ from pathlib import Path
 import httpx
 
 import asyncio
+import contextlib
+import io
 from unittest.mock import patch
+
+from rich.console import Console
 
 from sam.app import build_sam_runtime
 from sam.cli.main import (
@@ -17,6 +21,7 @@ from sam.cli.main import (
     _handle_undo,
     _handle_verify,
     _prompt_build_approval,
+    _render_memory,
     _run_build_session,
     _sigint_graceful_cancel,
 )
@@ -176,6 +181,39 @@ class TestV13CLI(unittest.IsolatedAsyncioTestCase):
         with _sigint_graceful_cancel():
             await asyncio.sleep(0)
         self.assertTrue(True)
+
+    async def test_handle_verify_discovers_root_test_files(self) -> None:
+        ws = WorkspaceSandbox(self.ws_dir, undo_dir=self.tmp / "undo")
+        (self.ws_dir / "mod.py").write_text("def val():\n    return 7\n", encoding="utf-8")
+        (self.ws_dir / "test_mod.py").write_text(
+            "import unittest\nfrom mod import val\n\nclass T(unittest.TestCase):\n    def test_v(self):\n        self.assertEqual(val(), 7)\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(_handle_verify(self.ws_dir, undo_dir=ws.undo_dir), 0)
+
+        (self.ws_dir / "test_mod.py").write_text(
+            "import unittest\nfrom mod import val\n\nclass T(unittest.TestCase):\n    def test_v(self):\n        self.assertEqual(val(), 999)\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(_handle_verify(self.ws_dir, undo_dir=ws.undo_dir), 1)
+
+    async def test_render_memory_preserves_bracketed_entity_names(self) -> None:
+        async with build_sam_runtime(
+            settings=self.settings,
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json=_ok_json({}))),
+        ) as runtime:
+            src = runtime.icm_store.upsert_entity("jsonl_stream.py", entity_type="project")
+            tgt = runtime.icm_store.upsert_entity("JSON Lines", entity_type="concept")
+            runtime.icm_store.upsert_relation(src.id, tgt.id, "IMPLEMENTS")
+
+            buf = io.StringIO()
+            test_console = Console(file=buf, force_terminal=False, width=100)
+            with patch("sam.cli.main.console", test_console):
+                await _render_memory(runtime, "jsonl_stream")
+
+        out = buf.getvalue()
+        self.assertIn("[jsonl_stream.py]", out)
+        self.assertIn("[JSON Lines]", out)
 
 
 if __name__ == "__main__":

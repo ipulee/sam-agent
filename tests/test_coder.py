@@ -189,6 +189,29 @@ class TestCoderAgent(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.status, "WAITING_QUOTA")
         self.assertIn("Quota", res.summary + res.error_message)
 
+    async def test_max_steps_returns_max_steps_status_and_tool_error_detail(self) -> None:
+        actions = [
+            {"action": "read_file", "path": "missing.py"},
+            {"action": "list_files", "subpath": "."},
+        ]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=_ok_json(actions.pop(0)))
+
+        settings = _make_settings(self.db_path)
+        async with GeminiRestClient(
+            api_key="k",
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(handler),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            coder = CoderAgent(rate_limiter=limiter, workspace=self.ws, max_steps=2, notify_enabled=False)
+            events: list[str] = []
+            res = await coder.run("Coba sampai max steps", mode="plan", on_event=events.append)
+
+        self.assertEqual(res.status, "MAX_STEPS")
+        self.assertTrue(any("tool_error(" in e for e in events))
+
 
 if __name__ == "__main__":
     unittest.main()

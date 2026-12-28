@@ -44,6 +44,7 @@ _STATUS_COLORS = {
     "PLANNING": "cyan",
     "WAITING_QUOTA": "yellow",
     "AWAITING_APPROVAL": "yellow",
+    "MAX_STEPS": "yellow",
     "FAILED": "red",
     "CANCELLED": "red",
     "HEALTHY": "green",
@@ -343,17 +344,31 @@ def _handle_verify(workspace_dir: Path, target: str = "", *, undo_dir: Path) -> 
         console.print(Panel(Text(comp.output), title="py_compile FAIL", border_style="red"))
         return 1
 
-    if (ws.root / "tests").is_dir():
-        ut = ws.run_command([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"])
-        color = "green" if ut.ok else "red"
+    has_tests_dir = (ws.root / "tests").is_dir()
+    has_root_tests = any(
+        Path(f).parent == Path(".") and Path(f).name.startswith("test_")
+        for f in py_files
+    )
+    if has_tests_dir or has_root_tests:
+        outputs: list[str] = []
+        all_ok = True
+        if has_tests_dir and not (has_root_tests and (ws.root / "tests" / "__init__.py").is_file()):
+            ut_tests = ws.run_command([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"])
+            outputs.append(ut_tests.output or "tests/: OK")
+            all_ok = all_ok and ut_tests.ok
+        if has_root_tests:
+            ut_root = ws.run_command([sys.executable, "-m", "unittest", "discover", "-s", ".", "-v"])
+            outputs.append(ut_root.output or "root: OK")
+            all_ok = all_ok and ut_root.ok
+        color = "green" if all_ok else "red"
         console.print(
             Panel(
-                Text(ut.output or "Tests OK."),
+                Text("\n\n".join(outputs).strip() or "Tests OK."),
                 title=f"Verify ({len(py_files)} .py + unittest)",
                 border_style=color,
             )
         )
-        return 0 if ut.ok else 1
+        return 0 if all_ok else 1
 
     console.print(
         Panel(
@@ -519,10 +534,15 @@ async def _render_memory(runtime: SAMRuntime, query: str = "") -> None:
         )
         mode = "Hybrid (Graph+FTS5+Vector)" if query_vec is not None else "Graph+FTS5"
         rendered = subgraph.format_for_prompt(max_chars=4000)
+        body = (
+            Text(rendered)
+            if rendered
+            else "[dim]Belum ada memori cocok untuk kata kunci itu.[/dim]"
+        )
         console.print(
             Panel(
-                rendered or "[dim]Belum ada memori cocok untuk kata kunci itu.[/dim]",
-                title=f"Subgraf 2-Hop [{mode}]: {query}",
+                body,
+                title=f"Subgraf 2-Hop [{mode}]: {escape(query)}",
                 border_style="green",
             )
         )
