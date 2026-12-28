@@ -76,7 +76,7 @@ class BuildStepMeter:
 class BuildResult:
     """Final outcome of a CoderAgent session."""
 
-    status: str  # "COMPLETED", "MAX_STEPS", "WAITING_QUOTA", "FAILED"
+    status: str  # "COMPLETED", "MAX_STEPS", "LOOP_GUARD", "WAITING_QUOTA", "FAILED"
     mode: str
     summary: str
     modified_files: list[str] = field(default_factory=list)
@@ -307,6 +307,9 @@ class CoderAgent:
         final_summary = ""
         compile_check: CheckResult | None = None
         reached_max_steps = False
+        loop_guarded = False
+        last_check_ok: bool | None = None
+        recent_signatures: list[str] = []
 
         def _emit(msg: str) -> None:
             logger.info(msg)
@@ -384,7 +387,22 @@ class CoderAgent:
             )
             _emit(meter.format_line())
 
+            if action_label.startswith(("write_file(", "patch_file(")):
+                last_check_ok = None
+            elif action_label.startswith("run_check("):
+                last_check_ok = observation.startswith("PASS")
+
             if finished:
+                if last_check_ok is False and step < self._max_steps:
+                    history.append(
+                        (
+                            step,
+                            "proof_guard",
+                            "Cannot finish yet: your last run_check FAILED. Fix the failing test and re-run run_check before finishing.",
+                        )
+                    )
+                    _emit("[Proof guard] Last run_check failed; asking agent to fix before finishing...")
+                    continue
                 final_summary = observation
                 py_files = [p for p in modified_files if p.endswith(".py")]
                 if active_mode != "plan" and py_files:
@@ -402,6 +420,15 @@ class CoderAgent:
                 break
 
             history.append((step, action_label, observation))
+            sig = f"{action_label}|{observation[:80]}"
+            recent_signatures.append(sig)
+            if len(recent_signatures) >= 3 and len(set(recent_signatures[-3:])) == 1:
+                loop_guarded = True
+                final_summary = (
+                    f"Loop guard stopped after repeating '{action_label}' 3 times identically."
+                )
+                _emit(f"[Loop guard] {final_summary}")
+                break
         else:
             reached_max_steps = True
             if not final_summary:
@@ -414,7 +441,12 @@ class CoderAgent:
                 compile_check = self._ws.run_python_compile(py_files)
 
         elapsed = time.monotonic() - started
-        final_status = "MAX_STEPS" if reached_max_steps else "COMPLETED"
+        if loop_guarded:
+            final_status = "LOOP_GUARD"
+        elif reached_max_steps:
+            final_status = "MAX_STEPS"
+        else:
+            final_status = "COMPLETED"
         send_termux_notification(
             "SAM Build Selesai" if final_status == "COMPLETED" else "SAM Build Batas Step",
             f"{len(modified_files)} file diubah ({elapsed:.1f}s).",

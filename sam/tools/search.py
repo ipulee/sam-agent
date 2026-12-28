@@ -150,5 +150,7 @@ class DuckDuckGoHtmlSearchProvider:
             transport=self._transport,
         ) as client:
             response = await client.post(self.SEARCH_URL, data={"q": cleaned})
+            if response.status_code == 202:
+                raise RuntimeError("DuckDuckGo returned HTTP 202 bot-challenge; try again later or refine query.")
             response.raise_for_status()
             return parse_ddg_html(response.text, max_results=max_results)

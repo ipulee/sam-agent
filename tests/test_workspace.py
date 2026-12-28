@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from sam.tools.workspace import WorkspaceSandbox, WorkspaceSecurityError
 
@@ -117,6 +120,28 @@ class TestWorkspaceSandbox(unittest.TestCase):
         (self.ws_dir / "b.py").write_text("b = 2\n", encoding="utf-8")
         self.assertEqual(self.ws.list_files(), ["a.py", "b.py"])
         self.assertEqual(self.ws.list_files(max_files=1), ["a.py"])
+
+    def test_replacer_chain_handles_whitespace_and_indent_drift(self) -> None:
+        (self.ws_dir / "indent.py").write_text(
+            "class App:\n    def run(self):\n        return 1\n",
+            encoding="utf-8",
+        )
+        preview = self.ws.preview_patch(
+            "indent.py",
+            search="def run(self):\n    return 1",
+            replace="def run(self):\n    return 2",
+        )
+        self.ws.apply_patch(preview)
+        updated = (self.ws_dir / "indent.py").read_text(encoding="utf-8")
+        self.assertIn("    def run(self):\n        return 2", updated)
+
+    def test_run_command_strips_secret_env_vars(self) -> None:
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "super-secret-xyz", "GROQ_API_KEY": "gsk_123"}):
+            res = self.ws.run_command(
+                [sys.executable, "-c", "import os; print(os.getenv('GEMINI_API_KEY', 'MISSING'))"]
+            )
+        self.assertTrue(res.ok)
+        self.assertEqual(res.output.strip(), "MISSING")
 
 
 if __name__ == "__main__":

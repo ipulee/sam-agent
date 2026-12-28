@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 import uuid
 from dataclasses import dataclass
@@ -91,6 +92,91 @@ class CheckResult:
     @property
     def ok(self) -> bool:
         return self.returncode == 0 and not self.timed_out
+
+
+_SENSITIVE_ENV_MARKERS: tuple[str, ...] = (
+    "API_KEY",
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "CREDENTIAL",
+)
+
+
+def _sanitized_subprocess_env() -> dict[str, str]:
+    """Return process environment stripped of API keys, tokens, and secrets."""
+    return {
+        k: v
+        for k, v in os.environ.items()
+        if not any(marker in k.upper() for marker in _SENSITIVE_ENV_MARKERS)
+    }
+
+
+def _reindent_block(replace: str, base_indent: str) -> str:
+    """Re-anchor a replacement block onto `base_indent` (dedent, then re-prefix)."""
+    lines = textwrap.dedent(replace).splitlines()
+    return "\n".join(f"{base_indent}{ln}" if ln.strip() else "" for ln in lines)
+
+
+def _apply_replacer_chain(old_text: str, search: str, replace: str, rel_path: str) -> str:
+    """Apply exact -> line-trimmed -> indent-normalized search/replace safely."""
+    exact_count = old_text.count(search)
+    if exact_count == 1:
+        return old_text.replace(search, replace, 1)
+    if exact_count > 1:
+        raise ValueError(
+            f"Search block matched {exact_count} places in {rel_path}; provide more surrounding lines."
+        )
+
+    old_lines = old_text.splitlines(keepends=True)
+    search_raw_lines = search.splitlines()
+    if not search_raw_lines:
+        raise ValueError(f"Search block not found in {rel_path}.")
+    n = len(search_raw_lines)
+    trimmed_search = [ln.strip() for ln in search_raw_lines]
+
+    # Stage 2: line-trimmed match (ignores accidental trailing/leading spaces per line)
+    trim_hits: list[int] = [
+        i
+        for i in range(len(old_lines) - n + 1)
+        if [ln.strip() for ln in old_lines[i : i + n]] == trimmed_search
+    ]
+    if len(trim_hits) > 1:
+        raise ValueError(
+            f"Search block matched {len(trim_hits)} places in {rel_path}; provide more surrounding lines."
+        )
+    if len(trim_hits) == 1:
+        idx = trim_hits[0]
+        first_old = old_lines[idx]
+        old_base = first_old[: len(first_old) - len(first_old.lstrip(" \t"))]
+        nl = "\r\n" if first_old.endswith("\r\n") else "\n"
+        rep_block = _reindent_block(replace, old_base)
+        if old_lines[idx + n - 1].endswith(("\n", "\r\n")):
+            rep_block += nl
+        return "".join(old_lines[:idx]) + rep_block + "".join(old_lines[idx + n :])
+
+    # Stage 3: indent-normalized match (handles 2-space vs 4-space base indent drift)
+    dedented_search = textwrap.dedent(search).strip("\r\n")
+    indent_hits: list[int] = []
+    for i in range(len(old_lines) - n + 1):
+        candidate_block = "".join(old_lines[i : i + n]).strip("\r\n")
+        if textwrap.dedent(candidate_block) == dedented_search:
+            indent_hits.append(i)
+    if len(indent_hits) > 1:
+        raise ValueError(
+            f"Search block matched {len(indent_hits)} places in {rel_path}; provide more surrounding lines."
+        )
+    if len(indent_hits) == 1:
+        idx = indent_hits[0]
+        first_old = old_lines[idx]
+        old_base = first_old[: len(first_old) - len(first_old.lstrip(" \t"))]
+        nl = "\r\n" if first_old.endswith("\r\n") else "\n"
+        rep_block = _reindent_block(replace, old_base)
+        if old_lines[idx + n - 1].endswith(("\n", "\r\n")):
+            rep_block += nl
+        return "".join(old_lines[:idx]) + rep_block + "".join(old_lines[idx + n :])
+
+    raise ValueError(f"Search block not found in {rel_path}.")
 
 
 def wrap_untrusted_data(source: str, content: str) -> str:
@@ -283,14 +369,7 @@ class WorkspaceSandbox:
                 raise FileNotFoundError(f"Cannot search/replace missing file: {rel_path}")
             if not search:
                 raise ValueError("'search' block must not be empty.")
-            count = old_text.count(search)
-            if count == 0:
-                raise ValueError(f"Search block not found in {rel_path}.")
-            if count > 1:
-                raise ValueError(
-                    f"Search block matched {count} places in {rel_path}; provide more surrounding lines."
-                )
-            new_text = old_text.replace(search, replace, 1)
+            new_text = _apply_replacer_chain(old_text, search, replace, rel_path)
         else:
             raise ValueError("Provide either 'content' or both 'search' and 'replace'.")
 
@@ -478,6 +557,7 @@ class WorkspaceSandbox:
             proc = subprocess.run(
                 argv,
                 cwd=str(self.root),
+                env=_sanitized_subprocess_env(),
                 capture_output=True,
                 text=True,
                 timeout=timeout_seconds,
