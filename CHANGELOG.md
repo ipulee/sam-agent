@@ -5,6 +5,19 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-29
+
+### Added
+- **Schema Migrations (`sam/core/migrations.py`):** Idempotent `PRAGMA user_version` migrations adding `source_trust`, `source_kind`, `recall_count`, `last_recalled_at`, `archived_at`, `valid_from`/`invalid_at`, `content_hash`, `ingested_files`, and `dream_logs`.
+- **Memory Dream Hygiene (`sam dream [--dry-run] [--undo]` / `sam/memory/dream.py`):** Deterministic 0-LLM sleep-time cycle pruning expired `llm_cache` and old terminal logs, deduplicating exact knowledge notes, decaying stale non-manual entities, soft-archiving low-confidence items, and supporting full rollback via `dream_logs`.
+- **Memory Trust & Anti-Poisoning Sanitizer (`sam/memory/sanitizer.py`):** Fast regex poisoning scanner wired into `MemoryCurator` to downgrade suspicious notes (`manual > build > local_file > mcp > web`) without destroying legitimate memories.
+- **Structure-Aware Chunked Ingestion & Obsidian `[[wikilinks]]` (`sam/memory/chunker.py`, `sam/memory/ingest.py`):** Heading/code-fence chunking for large files (up to 500 KB) within low-TPM budgets, SHA-256 skip-unchanged tracking, and zero-LLM `[[wikilinks]]` graph sync.
+- **24/7 Companion Daemon (`sam daemon [--with-web] [--wake-lock] [--once]` / `sam/core/daemon.py`):** Atomic `inbox/` -> `processing/` -> `processed/`|`failed/` loop, `WAITING_QUOTA` auto-resume, once-per-day dream execution, optional `termux-wake-lock`, and optional embedded Web Dashboard.
+- **Pure-Python `MCPClient` (`sam/mcp/client.py`):** Zero-dependency JSON-RPC 2.0 `stdio` client with TPM-safe Output Sieve (secret redaction, truncation, `<untrusted_data>` wrapping), verified end-to-end against `sam mcp serve`.
+
+### Changed
+- Bumped package version to `1.4.0` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [1.3.2] - 2026-12-28
 
 ### Fixed
