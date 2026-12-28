@@ -283,6 +283,47 @@ class TestPhase3Orchestrator(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done.final_output, "FINAL RESUMED")
         self.assertEqual(worker_calls, 2)
 
+    async def test_waiting_quota_task_without_subtasks_replans_on_resume(self) -> None:
+        """A task paused by quota during planning must re-plan, not fail as blocked."""
+        plan_payload = json.dumps(
+            {
+                "summary": "1 langkah penulisan.",
+                "subtasks": [
+                    {"seq": 1, "title": "S1", "worker_type": "writer", "instruction": "Tulis", "depends_on": []},
+                ],
+            }
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            prompt = body["contents"][0]["parts"][0]["text"]
+            if "brain-mock" in str(request.url) and "JSON execution plan" in prompt:
+                return httpx.Response(200, json=_ok_json(plan_payload))
+            return httpx.Response(200, json=_ok_json("OK RESUME"))
+
+        settings = _make_settings(self.db_path, approval_threshold=10)
+        async with GeminiRestClient(
+            api_key=settings.gemini_api_key,
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(handler),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            orch = Orchestrator(
+                settings=settings,
+                rate_limiter=limiter,
+                state_manager=self.state,
+            )
+            task = self.state.create_task(
+                "Tugas paused saat planning", status=TaskStatus.WAITING_QUOTA
+            )
+            done = await orch.resume_task(task.id, auto_approve=True)
+
+        self.assertEqual(done.status, TaskStatus.COMPLETED)
+        self.assertEqual(done.final_output, "OK RESUME")
+        subs = self.state.list_subtasks(task.id)
+        self.assertEqual(len(subs), 1)
+        self.assertTrue(all(s.status == SubtaskStatus.COMPLETED for s in subs))
+
 
 if __name__ == "__main__":
     unittest.main()

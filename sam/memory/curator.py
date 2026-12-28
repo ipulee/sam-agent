@@ -7,8 +7,9 @@ import re
 
 from sam.agents.json_utils import extract_json_object
 from sam.core.rate_limiter import RateLimitManager
-from sam.memory.icm_store import ICMStore, normalize_entity_name
 from sam.memory.embedder import EmbeddingClient
+from sam.memory.icm_store import ICMStore, normalize_entity_name
+from sam.memory.sanitizer import inspect_for_poisoning
 
 logger = logging.getLogger(__name__)
 
@@ -184,11 +185,21 @@ class MemoryCurator:
             item_urls = raw.get("source_urls")
             if not isinstance(item_urls, list):
                 item_urls = detected_urls
+            conf = float(raw.get("confidence", 0.8))
+            san = inspect_for_poisoning(content)
+            if san.flagged:
+                conf = min(conf, 0.25)
+                logger.warning(
+                    "Poisoning pattern flagged in curated note %r (%s); downgraded confidence to %.2f",
+                    topic,
+                    ", ".join(san.matched_rules),
+                    conf,
+                )
             knw = self._store.add_knowledge(
                 topic,
                 content,
                 source_urls=[str(u) for u in item_urls if u],
-                confidence=float(raw.get("confidence", 0.8)),
+                confidence=conf,
                 source_task_id=task_id,
             )
             knowledge_added += 1

@@ -141,8 +141,14 @@ class Orchestrator:
 
         memory_context = await self._get_memory_context(task.goal)
 
-        # Phase A: Planning
-        if task.status in {TaskStatus.PENDING, TaskStatus.PLANNING}:
+        # Phase A: Planning.
+        # A task paused by quota *during* planning has no subtasks yet, so it must
+        # re-plan instead of falling through to the completion check and failing.
+        has_subtasks = bool(self._state.list_subtasks(task.id))
+        needs_planning = task.status in {TaskStatus.PENDING, TaskStatus.PLANNING} or (
+            task.status == TaskStatus.WAITING_QUOTA and not has_subtasks
+        )
+        if needs_planning:
             self._state.update_task_status(task.id, TaskStatus.PLANNING)
             self._emit(f"[{task.id}] ManagerAgent is planning...")
             try:
