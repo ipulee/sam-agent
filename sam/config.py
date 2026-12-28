@@ -163,7 +163,7 @@ def load_settings(
         fallback_models=_parse_model_list(os.getenv("HANDS_FALLBACK_MODELS"), hands_model),
     )
 
-    if not brain.model or not hands.model:
+    if require_api_key and (not brain.model or not hands.model):
         raise ValueError(
             "GEMINI_MODEL_BRAIN and GEMINI_MODEL_HANDS must be configured in .env."
         )
