@@ -35,6 +35,7 @@ class TestSchemaMigrations(unittest.TestCase):
         self.assertIn("ingested_files", tables)
         self.assertIn("dream_logs", tables)
         self.assertIn("build_sessions", tables)
+        self.assertIn("scheduled_jobs", tables)
         with contextlib.closing(get_connection(self.db_path)) as conn:
             fts_sql = str(
                 conn.execute(
