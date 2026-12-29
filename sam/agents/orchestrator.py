@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import inspect
 import logging
@@ -224,83 +225,103 @@ class Orchestrator:
         if task.status in {TaskStatus.RUNNING, TaskStatus.WAITING_QUOTA}:
             self._state.update_task_status(task.id, TaskStatus.RUNNING, error_message="")
 
+        sem = asyncio.Semaphore(2)
+
+        async def _execute_subtask(
+            sub: SubtaskRecord,
+            all_subs_snap: list[SubtaskRecord],
+        ) -> tuple[str, SubtaskRecord, str]:
+            async with sem:
+                worker = self._workers.get(sub.worker_type) or self._workers["writer"]
+                dep_outputs = self._gather_dependency_outputs(sub, all_subs_snap)
+                self._state.update_subtask_status(
+                    sub.id,
+                    SubtaskStatus.RUNNING,
+                    increment_attempts=True,
+                    error_message="",
+                )
+                self._emit(
+                    f"[{task.id}] Running step {sub.seq}: {sub.title} ({worker.worker_type})"
+                )
+                try:
+                    ctx = WorkerContext(
+                        goal=task.goal,
+                        subtask=sub,
+                        dependency_outputs=dep_outputs,
+                        memory_context=memory_context,
+                    )
+                    result_text = await worker.run(ctx)
+                    self._state.update_subtask_status(
+                        sub.id,
+                        SubtaskStatus.COMPLETED,
+                        result_text=result_text,
+                    )
+                    self._state.log_event(
+                        task.id,
+                        "SUBTASK_COMPLETED",
+                        f"Step {sub.seq} ({sub.title}) completed",
+                        subtask_id=sub.id,
+                    )
+                    return "OK", sub, ""
+                except QuotaExhaustedError as exc:
+                    self._state.update_subtask_status(
+                        sub.id,
+                        SubtaskStatus.WAITING_QUOTA,
+                        error_message=str(exc),
+                    )
+                    self._state.log_event(
+                        task.id,
+                        "WAITING_QUOTA",
+                        f"Paused at step {sub.seq}: {exc}",
+                        subtask_id=sub.id,
+                        level="WARN",
+                    )
+                    return "WAITING_QUOTA", sub, str(exc)
+                except Exception as exc:
+                    self._state.update_subtask_status(
+                        sub.id,
+                        SubtaskStatus.FAILED,
+                        error_message=str(exc),
+                    )
+                    self._state.log_event(
+                        task.id,
+                        "SUBTASK_FAILED",
+                        f"Step {sub.seq} failed: {exc}",
+                        subtask_id=sub.id,
+                        level="ERROR",
+                    )
+                    return "FAILED", sub, str(exc)
+
         while True:
-            next_sub = self._state.get_next_runnable_subtask(task.id)
-            if next_sub is None:
+            all_subs = self._state.list_subtasks(task.id)
+            runnable = self._get_runnable_subtasks(all_subs)
+            if not runnable:
                 break
 
-            worker = self._workers.get(next_sub.worker_type) or self._workers["writer"]
-            all_subs = self._state.list_subtasks(task.id)
-            dep_outputs = self._gather_dependency_outputs(next_sub, all_subs)
-
-            self._state.update_subtask_status(
-                next_sub.id,
-                SubtaskStatus.RUNNING,
-                increment_attempts=True,
-                error_message="",
+            batch = runnable[:2]
+            outcomes = await asyncio.gather(
+                *[_execute_subtask(sub, all_subs) for sub in batch]
             )
-            self._emit(
-                f"[{task.id}] Running step {next_sub.seq}: {next_sub.title} ({worker.worker_type})"
-            )
-
-            try:
-                ctx = WorkerContext(
-                    goal=task.goal,
-                    subtask=next_sub,
-                    dependency_outputs=dep_outputs,
-                    memory_context=memory_context,
-                )
-                result_text = await worker.run(ctx)
-                self._state.update_subtask_status(
-                    next_sub.id,
-                    SubtaskStatus.COMPLETED,
-                    result_text=result_text,
-                )
-                self._state.log_event(
-                    task.id,
-                    "SUBTASK_COMPLETED",
-                    f"Step {next_sub.seq} ({next_sub.title}) completed",
-                    subtask_id=next_sub.id,
-                )
-            except QuotaExhaustedError as exc:
-                self._state.update_subtask_status(
-                    next_sub.id,
-                    SubtaskStatus.WAITING_QUOTA,
-                    error_message=str(exc),
-                )
+            quota_hit = next((o for o in outcomes if o[0] == "WAITING_QUOTA"), None)
+            if quota_hit is not None:
+                _, q_sub, q_err = quota_hit
                 self._state.update_task_status(
                     task.id,
                     TaskStatus.WAITING_QUOTA,
-                    error_message=str(exc),
+                    error_message=q_err,
                 )
-                self._state.log_event(
-                    task.id,
-                    "WAITING_QUOTA",
-                    f"Paused at step {next_sub.seq}: {exc}",
-                    subtask_id=next_sub.id,
-                    level="WARN",
-                )
-                self._emit(f"[{task.id}] Quota exhausted at step {next_sub.seq}. Saved for resume.")
+                self._emit(f"[{task.id}] Quota exhausted at step {q_sub.seq}. Saved for resume.")
                 return self._require_task(task.id)
-            except Exception as exc:
-                self._state.update_subtask_status(
-                    next_sub.id,
-                    SubtaskStatus.FAILED,
-                    error_message=str(exc),
-                )
+
+            failed_hit = next((o for o in outcomes if o[0] == "FAILED"), None)
+            if failed_hit is not None:
+                _, f_sub, f_err = failed_hit
                 self._state.update_task_status(
                     task.id,
                     TaskStatus.FAILED,
-                    error_message=f"Subtask {next_sub.seq} failed: {exc}",
+                    error_message=f"Subtask {f_sub.seq} failed: {f_err}",
                 )
-                self._state.log_event(
-                    task.id,
-                    "SUBTASK_FAILED",
-                    f"Step {next_sub.seq} failed: {exc}",
-                    subtask_id=next_sub.id,
-                    level="ERROR",
-                )
-                self._emit(f"[{task.id}] Step {next_sub.seq} failed: {exc}")
+                self._emit(f"[{task.id}] Step {f_sub.seq} failed: {f_err}")
                 return self._require_task(task.id)
 
         # Phase D: Completion Check & Synthesis
@@ -430,6 +451,22 @@ class Orchestrator:
         task = self._state.get_task(task_id)
         assert task is not None
         return task
+
+    @staticmethod
+    def _get_runnable_subtasks(all_subtasks: list[SubtaskRecord]) -> list[SubtaskRecord]:
+        completed_seqs = {s.seq for s in all_subtasks if s.status == SubtaskStatus.COMPLETED}
+        completed_ids = {s.id for s in all_subtasks if s.status == SubtaskStatus.COMPLETED}
+        runnable: list[SubtaskRecord] = []
+        for sub in all_subtasks:
+            if sub.status not in {SubtaskStatus.PENDING, SubtaskStatus.WAITING_QUOTA}:
+                continue
+            deps_ok = all(
+                (dep in completed_seqs if isinstance(dep, int) else dep in completed_ids)
+                for dep in sub.depends_on
+            )
+            if deps_ok:
+                runnable.append(sub)
+        return runnable
 
     @staticmethod
     def _gather_dependency_outputs(

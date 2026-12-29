@@ -324,6 +324,46 @@ class TestPhase3Orchestrator(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(subs), 1)
         self.assertTrue(all(s.status == SubtaskStatus.COMPLETED for s in subs))
 
+    async def test_parallel_dag_runs_independent_subtasks(self) -> None:
+        all_subs_plan = json.dumps(
+            {
+                "summary": "2 independent steps then 1 merge.",
+                "subtasks": [
+                    {"seq": 1, "title": "A", "worker_type": "writer", "instruction": "A", "depends_on": []},
+                    {"seq": 2, "title": "B", "worker_type": "writer", "instruction": "B", "depends_on": []},
+                    {"seq": 3, "title": "C", "worker_type": "writer", "instruction": "C", "depends_on": [1, 2]},
+                ],
+            }
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            prompt = body["contents"][0]["parts"][0]["text"]
+            if "brain-mock" in str(request.url):
+                if "JSON execution plan" in prompt:
+                    return httpx.Response(200, json=_ok_json(all_subs_plan))
+                return httpx.Response(200, json=_ok_json("MERGED OK"))
+            return httpx.Response(200, json=_ok_json("worker-done"))
+
+        settings = _make_settings(self.db_path, approval_threshold=10)
+        async with GeminiRestClient(
+            api_key=settings.gemini_api_key,
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(handler),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            orch = Orchestrator(
+                settings=settings,
+                rate_limiter=limiter,
+                state_manager=self.state,
+            )
+            done = await orch.run_goal("Tes paralel DAG")
+
+        self.assertEqual(done.status, TaskStatus.COMPLETED)
+        self.assertEqual(done.final_output, "MERGED OK")
+        subs = self.state.list_subtasks(done.id)
+        self.assertTrue(all(s.status == SubtaskStatus.COMPLETED for s in subs))
+
 
 if __name__ == "__main__":
     unittest.main()
