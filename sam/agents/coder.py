@@ -18,6 +18,7 @@ from sam.core.notify import send_termux_notification
 from sam.core.rate_limiter import QuotaExhaustedError, RateLimitManager, estimate_tokens
 from sam.memory.icm_store import ICMStore
 from sam.skills.loader import discover_skills, format_active_skills
+from sam.tools.git_tools import get_git_context
 from sam.tools.workspace import (
     CheckResult,
     PatchPreview,
@@ -247,6 +248,10 @@ class CoderAgent:
         if proj_ctx:
             parts.append(proj_ctx)
 
+        git_ctx = get_git_context(self._ws.root, max_chars=900)
+        if git_ctx:
+            parts.append(git_ctx)
+
         files = self._ws.list_files(max_files=40)
         file_list = "\n".join(f"- {f}" for f in files) if files else "(workspace is empty)"
         parts.append(f"Workspace Files ({self._ws.root.name}):\n{file_list}")
@@ -376,6 +381,14 @@ class CoderAgent:
             if not ok:
                 return False, f"{action}({rel_path})", reason
 
+            old_symbols: set[str] = set()
+            if action == "patch_file" and preview.rel_path.endswith(".py") and not preview.is_new_file:
+                old_symbols = {
+                    ln.strip().split("[", 1)[0].strip()
+                    for ln in self._ws.outline_file(preview.rel_path).splitlines()[1:]
+                    if ln.strip().startswith(("class ", "def "))
+                }
+
             self._ws.apply_patch(preview, undo_batch_id=undo_batch_id)
             if preview.rel_path not in modified_files:
                 modified_files.append(preview.rel_path)
@@ -391,7 +404,21 @@ class CoderAgent:
             diff_preview = preview.diff[:1200] if preview.diff else "(no diff)"
             if len(preview.diff) > 1200:
                 diff_preview += "\n... [diff display truncated]"
-            return False, f"{action}({rel_path})", f"Applied successfully to {preview.rel_path}.\n{diff_preview}"
+            guard_note = ""
+            if old_symbols:
+                new_symbols = {
+                    ln.strip().split("[", 1)[0].strip()
+                    for ln in self._ws.outline_file(preview.rel_path).splitlines()[1:]
+                    if ln.strip().startswith(("class ", "def "))
+                }
+                changed = sorted(old_symbols - new_symbols)
+                if changed:
+                    guard_note = f"\n[Contract guard] Modified/removed signatures: {', '.join(changed[:5])}"
+            return (
+                False,
+                f"{action}({rel_path})",
+                f"Applied successfully to {preview.rel_path}.\n{diff_preview}{guard_note}",
+            )
 
         if action == "run_check":
             command = str(payload.get("command") or "").strip()
