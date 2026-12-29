@@ -5,6 +5,17 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-30
+
+### Added
+- **CLI Theme Support (`SAM_THEME=amber|sage|system` & `/theme`):** Added three selectable terminal color palettes (`amber`, `sage`, and `system`) with runtime switching inside the interactive prompt.
+- **Interactive `/schedule` & `/learn` Commands:** Added direct interactive handlers for managing scheduled jobs/reminders and converting completed tasks into local `SKILL.md` files.
+- **Task Deletion (`sam delete`, `/delete`):** Added `StateManager.delete_task()` (cascading subtasks and execution logs while preserving ICM memory) and `StateManager.delete_terminal_tasks()` via `--done`.
+
+### Changed
+- **Refined Interactive CLI Layout (`sam/cli/main.py`, `sam/core/i18n.py`):** Simplified startup chrome with lightweight horizontal rules, introduced a mode-aware prompt (`plan >` / `safe >` / `auto >`), and tightened bilingual (`en`/`id`) status messages.
+- **Dedicated `/help` View:** Separated `/help` from `/menu` so `/help` displays the complete grouped command reference (`agent`, `build`, `memory`, `system`) while `/menu` remains a compact quick-action overview.
+
 ## [1.6.0] - 2026-12-29
 
 ### Added
