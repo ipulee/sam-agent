@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST_SCHEMA_VERSION = 3
+LATEST_SCHEMA_VERSION = 4
 
 TRUST_SCORES: dict[str, float] = {
     "manual": 1.0,
@@ -173,6 +173,30 @@ def _migrate_to_v3(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 3;")
 
 
+def _migrate_to_v4(conn: sqlite3.Connection) -> None:
+    """Add v1.7.0 trace_events ledger for local latency, token, and cache telemetry."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS trace_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tier TEXT NOT NULL,
+            model TEXT NOT NULL,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            cached INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'OK',
+            error_preview TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_trace_events_created ON trace_events (created_at);"
+    )
+    conn.execute("PRAGMA user_version = 4;")
+
+
 def apply_migrations(conn: sqlite3.Connection) -> int:
     """Apply any pending schema migrations and return the resulting version."""
     current = get_schema_version(conn)
@@ -185,4 +209,7 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
     if current < 3:
         _migrate_to_v3(conn)
         current = 3
+    if current < 4:
+        _migrate_to_v4(conn)
+        current = 4
     return current

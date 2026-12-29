@@ -25,6 +25,7 @@ from sam.core.gemini_client import (
 from sam.core.openai_compat_client import split_provider_model
 from sam.core.secret_scrubber import scrub_secrets
 from sam.core.time_utils import resolve_tz
+from sam.core.tracer import record_trace
 
 logger = logging.getLogger(__name__)
 
@@ -452,6 +453,16 @@ class RateLimitManager:
             cached = self._get_cached(cache_key)
             if cached is not None:
                 logger.debug("Cache hit for tier=%s key=%s", tier_cfg.tier, cache_key[:10])
+                record_trace(
+                    self._settings.db_path,
+                    tier=tier_cfg.tier,
+                    model=cached.model,
+                    latency_ms=0,
+                    input_tokens=cached.input_tokens,
+                    output_tokens=cached.output_tokens,
+                    cached=True,
+                    status="CACHE_HIT",
+                )
                 return cached
 
         est_tokens = estimate_tokens(prompt) + estimate_tokens(system_instruction or "")
@@ -502,6 +513,7 @@ class RateLimitManager:
 
                 for attempt in range(attempts_for_model):
                     await self._wait_for_slot(tier_cfg, model, est_tokens)
+                    call_start = time.monotonic()
 
                     try:
                         response = await active_client.generate_content(
@@ -512,9 +524,19 @@ class RateLimitManager:
                             temperature=temperature,
                             response_mime_type=response_mime_type,
                         )
+                        latency_ms = int((time.monotonic() - call_start) * 1000)
                         total_tokens = response.input_tokens + response.output_tokens
                         self._record_usage(tier_cfg.tier, model, total_tokens or est_tokens)
                         self._record_model_success(model)
+                        record_trace(
+                            self._settings.db_path,
+                            tier=tier_cfg.tier,
+                            model=model,
+                            latency_ms=latency_ms,
+                            input_tokens=response.input_tokens,
+                            output_tokens=response.output_tokens,
+                            status="OK",
+                        )
                         if use_cache:
                             self._save_cache(
                                 cache_key=cache_key,
@@ -525,7 +547,17 @@ class RateLimitManager:
 
                     except GeminiRateLimitError as exc:
                         last_error = exc
+                        latency_ms = int((time.monotonic() - call_start) * 1000)
                         self._record_usage(tier_cfg.tier, model, est_tokens)
+                        record_trace(
+                            self._settings.db_path,
+                            tier=tier_cfg.tier,
+                            model=model,
+                            latency_ms=latency_ms,
+                            input_tokens=est_tokens,
+                            status="429_DAILY" if exc.is_daily_limit else "429_RPM",
+                            error_preview=str(exc),
+                        )
                         if exc.is_daily_limit:
                             self._mark_model_exhausted_today(model)
                             logger.warning(
