@@ -5,6 +5,19 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.2] - 2026-12-30
+
+### Added
+- **Build Session Management (`sam code --list-sessions`, `--delete-session`, `/sessions`):** Added `list_build_sessions()` and `delete_build_session()` in `sam/agents/coder.py` with full CLI parity.
+- **Task Cancellation (`sam cancel`, `/cancel`):** Cancel pending or paused tasks cleanly without deleting task history.
+- **Undo Snapshot Inspection (`sam undo --list`, `/undo --list`):** List stored rollback batches and affected files before reverting.
+- **Skill Deletion (`sam skills --delete <name>`, `/skills --delete <name>`):** Remove local learned skills directly from the CLI.
+- **Recent Notes Listing (`sam memory`):** Displays recent active knowledge notes with their `knw_*` IDs so `sam forget <id>` is directly actionable.
+
+### Changed
+- **Configuration Discovery (`.env.example`):** Documented `SAM_THEME` and optional `SAM_WEB_TOKEN`.
+- **Actionable Empty-State Hints:** Added short usage examples when no scheduled jobs or build sessions exist yet.
+
 ## [1.6.1] - 2026-12-30
 
 ### Added

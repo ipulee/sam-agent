@@ -8,6 +8,7 @@ import atexit
 import contextlib
 import json
 import shlex
+import shutil
 import signal
 import sys
 from collections.abc import Sequence
@@ -27,6 +28,8 @@ from sam.agents.coder import (
     BuildResult,
     CoderAgent,
     append_build_steer,
+    delete_build_session,
+    list_build_sessions,
     load_build_session,
 )
 from sam.agents.fast_mode import answer_fast
@@ -338,7 +341,7 @@ async def _run_build_session(
     return 0 if result.status in {"COMPLETED", "WAITING_QUOTA"} else 1
 
 
-def _handle_undo(settings: Settings, *, workspace_dir: Path) -> int:
+def _handle_undo(settings: Settings, *, workspace_dir: Path, list_only: bool = False) -> int:
     ws = WorkspaceSandbox(
         workspace_dir,
         undo_dir=settings.db_path.parent / "undo",
@@ -348,6 +351,15 @@ def _handle_undo(settings: Settings, *, workspace_dir: Path) -> int:
         undo_dir=settings.db_path.parent / "undo",
         create_root=False,
     )
+    if list_only:
+        batches = ws.list_undo_batches()
+        if not batches:
+            console.print("[dim]no undo snapshots saved.[/dim]")
+            return 0
+        for b in batches:
+            files = ", ".join(str(f) for f in b["files"])
+            console.print(f"{b['batch_id']}  [dim]{escape(files)}[/dim]")
+        return 0
     undone = ws.undo_last()
     if undone is None:
         console.print("[dim]Tidak ada snapshot undo yang tersimpan.[/dim]")
@@ -649,6 +661,12 @@ async def _render_memory(runtime: SAMRuntime, query: str = "") -> None:
         table.add_row(ent.name, ent.entity_type, f"{ent.confidence:.2f}", str(ent.mention_count), ent.description[:56])
     console.print(table)
 
+    notes = runtime.icm_store.list_knowledge(limit=10)
+    if notes:
+        console.print("\n[bold]Recent Notes[/bold] [dim](use ID with /forget)[/dim]")
+        for n in notes:
+            console.print(f"  [dim]{n.id}[/dim]  {escape(n.topic)} — [dim]{escape(n.content[:60])}[/dim]")
+
 
 async def backfill_embeddings(runtime: SAMRuntime, *, limit: int = 100) -> dict[str, int]:
     """Generate and persist Gemini Embedding 2 vectors for legacy ICM entries missing them."""
@@ -710,6 +728,18 @@ def _handle_forget(runtime: SAMRuntime, target: str, *, forget_all: bool, assume
         return 0
     console.print(f"[yellow]Tidak ditemukan entitas/catatan:[/yellow] {cleaned}")
     return 1
+
+
+def _delete_skill(name: str) -> int:
+    skills = discover_skills()
+    target = name.strip().lower()
+    meta = next((s for s in skills if s.name == target), None)
+    if meta is None:
+        console.print(f"skill not found: {escape(name)}")
+        return 1
+    shutil.rmtree(meta.skill_dir)
+    console.print(f"deleted skill: {escape(meta.name)}")
+    return 0
 
 
 def _render_skills(name: str = "") -> int:
@@ -828,13 +858,15 @@ def _print_help(lang: str = "en", theme: str = "amber") -> None:
             ("/tasks", "list tasks"),
             ("/resume [id]", "continue paused task"),
             ("/show <id>", "task details & logs"),
+            ("/cancel <id>", "cancel open task"),
             ("/delete <id|--done>", "delete task(s)"),
         ]),
         ("build", [
             ("/code <task>", "sandboxed coding loop"),
+            ("/sessions [del id]", "list/delete build sessions"),
             ("/mode [m]", "plan | safe | auto-edit"),
             ("/steer <id> <t>", "redirect coding session"),
-            ("/undo", "revert last edit batch"),
+            ("/undo [--list]", "list or revert edits"),
             ("/verify [file]", "syntax & unittest check"),
         ]),
         ("memory", [
@@ -1027,8 +1059,23 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                     console.print(f"[yellow]Build session not found:[/yellow] {escape(parts[0])}")
                 continue
 
-            if raw == "/undo":
-                _handle_undo(runtime.settings, workspace_dir=build_dir)
+            if raw == "/sessions" or raw.startswith("/sessions "):
+                parts = shlex.split(raw[len("/sessions") :].strip())
+                if len(parts) >= 2 and parts[0] in {"delete", "del", "rm"}:
+                    ok = delete_build_session(runtime.settings.db_path, parts[1])
+                    console.print(f"deleted session: {escape(parts[1])}" if ok else f"session not found: {escape(parts[1])}")
+                else:
+                    sessions = list_build_sessions(runtime.settings.db_path)
+                    if not sessions:
+                        console.print("[dim]no build sessions yet. try: /code <task>[/dim]")
+                    else:
+                        for s in sessions:
+                            console.print(f"{s['id']}  [{s['status']}]  {s['step']}/{s['max_steps']}  {escape(s['task'][:50])}")
+                continue
+
+            if raw == "/undo" or raw.startswith("/undo "):
+                arg = raw[len("/undo") :].strip()
+                _handle_undo(runtime.settings, workspace_dir=build_dir, list_only=(arg in {"--list", "list"}))
                 continue
 
             if raw == "/verify" or raw.startswith("/verify "):
@@ -1057,7 +1104,7 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                 if action == "list":
                     jobs = list_scheduled_jobs(runtime.settings.db_path)
                     if not jobs:
-                        console.print("[dim]no scheduled jobs yet.[/dim]")
+                        console.print('[dim]no scheduled jobs yet. try: /schedule add "backup" --kind backup --every 1d[/dim]')
                     else:
                         for j in jobs:
                             flag = "on" if j.enabled else "off"
@@ -1131,8 +1178,11 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                 continue
 
             if raw.startswith("/skills") or raw.startswith("/skill "):
-                arg = raw.split(maxsplit=1)[1].strip() if len(raw.split(maxsplit=1)) > 1 else ""
-                _render_skills(arg)
+                parts = shlex.split(raw)
+                if len(parts) >= 3 and parts[1] in {"--delete", "delete"}:
+                    _delete_skill(parts[2])
+                else:
+                    _render_skills(parts[1] if len(parts) >= 2 else "")
                 continue
 
             if raw.startswith("/forget"):
@@ -1179,6 +1229,21 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                     console.print(f"[red]Task tidak ditemukan: {parts[1]}[/red]")
                 else:
                     _render_task(runtime, task)
+                continue
+
+            if raw == "/cancel" or raw.startswith("/cancel "):
+                tid = raw[len("/cancel") :].strip()
+                if not tid:
+                    console.print("[dim]usage: /cancel <task_id>[/dim]")
+                elif runtime.state_manager.get_task(tid) is None:
+                    console.print(f"task not found: {escape(tid)}")
+                else:
+                    runtime.state_manager.update_task_status(
+                        tid,
+                        TaskStatus.CANCELLED,
+                        error_message="Cancelled by user.",
+                    )
+                    console.print(f"cancelled: {escape(tid)}")
                 continue
 
             if raw == "/delete" or raw.startswith("/delete "):
@@ -1289,6 +1354,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_show = sub.add_parser("show", help="Show a task's details and output")
     p_show.add_argument("task_id", help="Task ID")
 
+    p_can = sub.add_parser("cancel", help="Cancel a pending or paused task without deleting it")
+    p_can.add_argument("task_id", help="Task ID to cancel")
+
     p_del = sub.add_parser("delete", help="Delete one task or clear finished tasks")
     p_del.add_argument("task_id", nargs="?", default="", help="Task ID to delete")
     p_del.add_argument("--done", action="store_true", help="Delete all COMPLETED/FAILED/CANCELLED tasks")
@@ -1297,8 +1365,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mem = sub.add_parser("memory", help="Inspect ICM semantic memory")
     p_mem.add_argument("query", nargs="*", help="Optional query for 2-hop hybrid traversal")
 
-    p_sk = sub.add_parser("skills", help="List or inspect local Agent Skills (SKILL.md)")
+    p_sk = sub.add_parser("skills", help="List, inspect, or delete local Agent Skills (SKILL.md)")
     p_sk.add_argument("name", nargs="?", default="", help="Optional skill name to inspect")
+    p_sk.add_argument("--delete", dest="delete_name", default="", help="Delete a local skill by name")
 
     p_learn = sub.add_parser("learn", help="Convert a completed task into a local SKILL.md")
     p_learn.add_argument("task_id", help="Completed task ID")
@@ -1360,9 +1429,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_code.add_argument("--yes", action="store_true", help="Auto-approve file edits and checks")
     p_code.add_argument("--no-remember", action="store_true", help="Do not save build note to ICM")
     p_code.add_argument("--resume", nargs="?", const="latest", default=None, help="Resume a saved build session")
+    p_code.add_argument("--list-sessions", action="store_true", help="List saved build sessions")
+    p_code.add_argument("--delete-session", default="", help="Delete a saved build session by ID")
 
     p_undo = sub.add_parser("undo", help="Roll back the latest Build Mode edit batch")
     p_undo.add_argument("--dir", dest="workspace_dir", default=None, help="Workspace directory")
+    p_undo.add_argument("--list", dest="list_only", action="store_true", help="List saved undo snapshots")
 
     p_ver = sub.add_parser("verify", help="Run zero-quota py_compile / unittest check in workspace")
     p_ver.add_argument("target", nargs="?", default="", help="Optional specific .py file")
@@ -1390,6 +1462,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
     configure_logging(log_level=settings.log_level, log_path=settings.db_path.parent / "sam.log")
 
     if args.command == "skills":
+        if args.delete_name:
+            return _delete_skill(args.delete_name)
         return _render_skills(args.name)
 
     if args.command == "learn":
@@ -1442,7 +1516,7 @@ async def _dispatch(args: argparse.Namespace) -> int:
 
     if args.command == "undo":
         ws_dir = Path(args.workspace_dir) if args.workspace_dir else settings.build_workspace_dir
-        return _handle_undo(settings, workspace_dir=ws_dir)
+        return _handle_undo(settings, workspace_dir=ws_dir, list_only=args.list_only)
 
     if args.command == "verify":
         ws_dir = Path(args.workspace_dir) if args.workspace_dir else settings.build_workspace_dir
@@ -1514,6 +1588,17 @@ async def _dispatch(args: argparse.Namespace) -> int:
                     task = await runtime.orchestrator.resume_task(tid, auto_approve=args.yes)
                     _render_task(runtime, task)
                 return 0
+            if args.command == "cancel":
+                if runtime.state_manager.get_task(args.task_id) is None:
+                    console.print(f"task not found: {escape(args.task_id)}")
+                    return 1
+                runtime.state_manager.update_task_status(
+                    args.task_id,
+                    TaskStatus.CANCELLED,
+                    error_message="Cancelled by user.",
+                )
+                console.print(f"cancelled: {escape(args.task_id)}")
+                return 0
             if args.command == "show":
                 task = runtime.state_manager.get_task(args.task_id)
                 if task is None:
@@ -1582,6 +1667,18 @@ async def _dispatch(args: argparse.Namespace) -> int:
                     )
                 return 0
             if args.command == "code":
+                if args.list_sessions:
+                    sessions = list_build_sessions(runtime.settings.db_path)
+                    if not sessions:
+                        console.print("[dim]no build sessions yet.[/dim]")
+                    else:
+                        for s in sessions:
+                            console.print(f"{s['id']}  [{s['status']}]  {s['step']}/{s['max_steps']}  {escape(s['task'][:50])}")
+                    return 0
+                if args.delete_session:
+                    ok = delete_build_session(runtime.settings.db_path, args.delete_session)
+                    console.print(f"deleted session: {escape(args.delete_session)}" if ok else f"session not found: {escape(args.delete_session)}")
+                    return 0 if ok else 1
                 if not args.task and not args.resume:
                     console.print("[red]Provide a coding task or --resume [session_id].[/red]")
                     return 1

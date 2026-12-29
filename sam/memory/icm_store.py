@@ -344,12 +344,27 @@ class ICMStore:
             rows = conn.execute(
                 """
                 SELECT * FROM icm_entities
+                WHERE archived_at IS NULL
                 ORDER BY mention_count DESC, updated_at DESC
                 LIMIT ?
                 """,
                 (limit,),
             ).fetchall()
         return [_row_to_entity(r) for r in rows]
+
+    def list_knowledge(self, *, limit: int = 15) -> list[KnowledgeRecord]:
+        """List recent active knowledge notes so users can see their knw_* IDs."""
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM icm_knowledge
+                WHERE archived_at IS NULL
+                ORDER BY updated_at DESC
+                LIMIT ?
+                """,
+                (max(1, limit),),
+            ).fetchall()
+        return [_row_to_knowledge(r) for r in rows]
 
     def upsert_relation(
         self,

@@ -12,6 +12,8 @@ import httpx
 from sam.agents.coder import (
     CoderAgent,
     append_build_steer,
+    delete_build_session,
+    list_build_sessions,
     load_build_session,
 )
 from sam.agents.json_utils import extract_json_object
@@ -333,6 +335,10 @@ class TestCoderAgent(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(r2.status, "COMPLETED")
         self.assertIn("Gunakan nama helper singkat", seen_prompts[1])
+        listed = list_build_sessions(self.db_path)
+        self.assertEqual(len(listed), 1)
+        self.assertTrue(delete_build_session(self.db_path, r1.session_id))
+        self.assertEqual(list_build_sessions(self.db_path), [])
 
 
 if __name__ == "__main__":

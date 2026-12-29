@@ -174,6 +174,13 @@ class TestV11Memory(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state.count_tasks(), 3)
         self.assertEqual(self.state.count_resumable_tasks(), 2)
 
+    async def test_list_knowledge_returns_recent_active_notes(self) -> None:
+        k1 = self.store.add_knowledge("WAL Mode", "Safe journaling.")
+        k2 = self.store.add_knowledge("Backup", "Use sqlite3.backup().")
+        notes = self.store.list_knowledge(limit=10)
+        ids = {n.id for n in notes}
+        self.assertEqual(ids, {k1.id, k2.id})
+
 
 if __name__ == "__main__":
     unittest.main()

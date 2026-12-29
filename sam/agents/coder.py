@@ -221,6 +221,45 @@ def append_build_steer(db_path: Path, session_id: str, note: str) -> bool:
     return True
 
 
+def list_build_sessions(db_path: Path, *, limit: int = 20) -> list[dict[str, Any]]:
+    """List saved Build Mode sessions ordered most recently updated first."""
+    init_db(db_path)
+    with contextlib.closing(get_connection(db_path)) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, task, mode, status, step, max_steps, updated_at
+            FROM build_sessions
+            ORDER BY updated_at DESC
+            LIMIT ?
+            """,
+            (max(1, limit),),
+        ).fetchall()
+    return [
+        {
+            "id": str(r["id"]),
+            "task": str(r["task"]),
+            "mode": str(r["mode"]),
+            "status": str(r["status"]),
+            "step": int(r["step"]),
+            "max_steps": int(r["max_steps"]),
+            "updated_at": float(r["updated_at"]),
+        }
+        for r in rows
+    ]
+
+
+def delete_build_session(db_path: Path, session_id: str) -> bool:
+    """Delete a saved Build Mode session by ID."""
+    target = session_id.strip()
+    if not target:
+        return False
+    init_db(db_path)
+    with contextlib.closing(get_connection(db_path)) as conn:
+        with conn:
+            cur = conn.execute("DELETE FROM build_sessions WHERE id = ?", (target,))
+            return cur.rowcount > 0
+
+
 class CoderAgent:
     """Executes bounded, permission-aware coding tasks inside a WorkspaceSandbox."""
 
