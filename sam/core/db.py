@@ -171,6 +171,25 @@ CREATE TABLE IF NOT EXISTS api_model_health (
 );
 """
 
+SCHEMA_V16 = """
+CREATE TABLE IF NOT EXISTS scheduled_jobs (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL DEFAULT '',
+    interval_seconds INTEGER NOT NULL DEFAULT 0,
+    next_run_at REAL NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_at REAL,
+    last_status TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_scheduled_jobs_due
+ON scheduled_jobs (enabled, next_run_at);
+"""
+
 
 def get_connection(db_path: Path) -> sqlite3.Connection:
     """Open a SQLite connection configured for WAL durability."""
@@ -194,4 +213,5 @@ def init_db(db_path: Path) -> None:
             conn.executescript(SCHEMA_PHASE_5)
             conn.executescript(SCHEMA_PHASE_6)
             conn.executescript(SCHEMA_V11)
+            conn.executescript(SCHEMA_V16)
             apply_migrations(conn)
