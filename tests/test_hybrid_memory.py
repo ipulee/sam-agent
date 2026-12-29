@@ -16,7 +16,7 @@ from sam.core.rate_limiter import RateLimitManager
 from sam.core.state_manager import TaskStatus
 from sam.memory.curator import MemoryCurator
 from sam.memory.embedder import EmbeddingClient
-from sam.memory.icm_store import ICMStore
+from sam.memory.icm_store import ICMStore, extract_query_tokens, rrf_fuse
 from sam.memory.vector_utils import cosine_similarity, pack_vector, unpack_vector
 
 
@@ -200,6 +200,32 @@ class TestHybridMemory(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(task.status, TaskStatus.COMPLETED)
         self.assertIn("Vektor cosine disimpan di SQLite float32.", seen_plan_prompts[0])
+
+    async def test_rrf_fuse_and_code_tokenizer_and_prefilter(self) -> None:
+        self.assertEqual(
+            extract_query_tokens("Cek sam.db dan api_model_health."),
+            ["cek", "sam.db", "api_model_health"],
+        )
+        fused = rrf_fuse([["a", "b", "c"], ["b", "c", "d"]], k=60)
+        self.assertEqual(fused[0], "b")
+        self.assertEqual(fused[1], "c")
+
+        # Topic match should rank above content-only match.
+        k_content = self.store.add_knowledge("Catatan Umum", "Menyebut api_model_health di isi.")
+        k_topic = self.store.add_knowledge("api_model_health", "Panduan circuit breaker.")
+        hits = self.store.search_knowledge("api_model_health")
+        self.assertEqual(hits[0].id, k_topic.id)
+        self.assertIn(k_content.id, [h.id for h in hits])
+
+        # Pre-filter keeps candidate_ids respected.
+        self.store.save_embedding(k_content.id, "knowledge", "gemini-embedding-2", [1.0, 0.0, 0.0])
+        self.store.save_embedding(k_topic.id, "knowledge", "gemini-embedding-2", [0.9, 0.1, 0.0])
+        sim = self.store.search_similar(
+            "knowledge",
+            [1.0, 0.0, 0.0],
+            candidate_ids={k_topic.id},
+        )
+        self.assertEqual([sid for sid, _ in sim], [k_topic.id])
 
 
 if __name__ == "__main__":

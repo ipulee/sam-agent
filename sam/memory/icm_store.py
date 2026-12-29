@@ -17,8 +17,9 @@ from sam.core.secret_scrubber import scrub_secrets
 from sam.memory.vector_utils import cosine_similarity, pack_vector, unpack_vector
 
 _WS_RE = re.compile(r"\s+")
-_TOKEN_RE = re.compile(r"[0-9a-zA-Z_]+")
+_TOKEN_RE = re.compile(r"[0-9a-zA-Z_.-]+")
 _NON_ALNUM_RE = re.compile(r"[^0-9A-Za-z]+")
+VECTOR_PREFILTER_LIMIT = 3000
 
 _STOP_WORDS: frozenset[str] = frozenset(
     {
@@ -177,10 +178,11 @@ def normalize_relation_type(relation_type: str) -> str:
 
 
 def extract_query_tokens(query: str, *, max_tokens: int = 8) -> list[str]:
-    """Extract safe alphanumeric search tokens excluding tiny stop words."""
+    """Extract safe code-aware search tokens excluding tiny stop words."""
     tokens: list[str] = []
     seen: set[str] = set()
-    for match in _TOKEN_RE.findall(query.lower()):
+    for raw in _TOKEN_RE.findall(query.lower()):
+        match = raw.strip(".-")
         if len(match) < 2 or match in _STOP_WORDS or match in seen:
             continue
         seen.add(match)
@@ -188,6 +190,15 @@ def extract_query_tokens(query: str, *, max_tokens: int = 8) -> list[str]:
         if len(tokens) >= max_tokens:
             break
     return tokens
+
+
+def rrf_fuse(ranked_lists: list[list[str]], *, k: int = 60) -> list[str]:
+    """Fuse multiple ranked ID lists using Reciprocal Rank Fusion (RRF)."""
+    scores: dict[str, float] = {}
+    for ranking in ranked_lists:
+        for rank, item_id in enumerate(ranking, start=1):
+            scores[item_id] = scores.get(item_id, 0.0) + (1.0 / (k + rank))
+    return [item_id for item_id, _ in sorted(scores.items(), key=lambda pair: pair[1], reverse=True)]
 
 
 def _row_to_entity(row: sqlite3.Row) -> EntityRecord:
@@ -467,7 +478,7 @@ class ICMStore:
             rows = conn.execute(
                 f"""
                 SELECT * FROM icm_entities
-                WHERE {clauses}
+                WHERE archived_at IS NULL AND ({clauses})
                 ORDER BY confidence DESC, mention_count DESC, updated_at DESC
                 LIMIT ?
                 """,
@@ -488,8 +499,8 @@ class ICMStore:
                     SELECT k.*
                     FROM icm_knowledge_fts f
                     JOIN icm_knowledge k ON k.id = f.item_id
-                    WHERE icm_knowledge_fts MATCH ?
-                    ORDER BY bm25(icm_knowledge_fts), k.confidence DESC, k.updated_at DESC
+                    WHERE icm_knowledge_fts MATCH ? AND k.archived_at IS NULL
+                    ORDER BY bm25(icm_knowledge_fts, 0.0, 2.0, 1.0), k.confidence DESC, k.updated_at DESC
                     LIMIT ?
                     """,
                     (fts_expr, limit),
@@ -504,7 +515,7 @@ class ICMStore:
                 rows = conn.execute(
                     f"""
                     SELECT * FROM icm_knowledge
-                    WHERE {like_clauses}
+                    WHERE archived_at IS NULL AND ({like_clauses})
                     ORDER BY confidence DESC, updated_at DESC
                     LIMIT ?
                     """,
@@ -623,20 +634,53 @@ class ICMStore:
         *,
         limit: int = 5,
         min_score: float = 0.35,
+        candidate_ids: set[str] | None = None,
+        prefilter_limit: int = VECTOR_PREFILTER_LIMIT,
     ) -> list[tuple[str, float]]:
-        """Rank stored embeddings of `item_type` by cosine similarity (pure Python)."""
+        """Rank stored embeddings of `item_type` by cosine similarity with >3000 pre-filter."""
         if not query_vector:
             return []
         dim = len(query_vector)
+        kind = item_type.strip().lower()
         with contextlib.closing(get_connection(self._db_path)) as conn:
-            rows = conn.execute(
-                """
-                SELECT item_id, vector_blob
-                FROM icm_embeddings
-                WHERE item_type = ? AND dim = ?
-                """,
-                (item_type.strip().lower(), dim),
-            ).fetchall()
+            if candidate_ids:
+                ids = list(candidate_ids)[:prefilter_limit]
+                placeholders = ",".join("?" for _ in ids)
+                rows = conn.execute(
+                    f"""
+                    SELECT item_id, vector_blob
+                    FROM icm_embeddings
+                    WHERE item_type = ? AND dim = ? AND item_id IN ({placeholders})
+                    """,
+                    (kind, dim, *ids),
+                ).fetchall()
+            else:
+                total = int(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM icm_embeddings WHERE item_type = ? AND dim = ?",
+                        (kind, dim),
+                    ).fetchone()[0]
+                )
+                if total > prefilter_limit:
+                    rows = conn.execute(
+                        """
+                        SELECT item_id, vector_blob
+                        FROM icm_embeddings
+                        WHERE item_type = ? AND dim = ?
+                        ORDER BY created_at DESC
+                        LIMIT ?
+                        """,
+                        (kind, dim, prefilter_limit),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        """
+                        SELECT item_id, vector_blob
+                        FROM icm_embeddings
+                        WHERE item_type = ? AND dim = ?
+                        """,
+                        (kind, dim),
+                    ).fetchall()
 
         scored: list[tuple[str, float]] = []
         for row in rows:
@@ -695,17 +739,19 @@ class ICMStore:
         if not query_vector:
             return base
 
-        # Merge semantically similar knowledge notes.
+        # Fuse FTS5 + semantic vector rankings with RRF (k=60).
         sim_k_ids = [
             iid
             for iid, _ in self.search_similar(
-                "knowledge", query_vector, limit=max_knowledge, min_score=min_similarity
+                "knowledge", query_vector, limit=max_knowledge * 2, min_score=min_similarity
             )
         ]
+        fused_k_ids = rrf_fuse([[k.id for k in base.knowledge], sim_k_ids], k=60)[:max_knowledge]
         k_by_id = {k.id: k for k in base.knowledge}
-        for item in self.get_knowledge_by_ids(sim_k_ids):
-            k_by_id.setdefault(item.id, item)
-        merged_knowledge = list(k_by_id.values())[:max_knowledge]
+        missing_k_ids = [iid for iid in fused_k_ids if iid not in k_by_id]
+        for item in self.get_knowledge_by_ids(missing_k_ids):
+            k_by_id[item.id] = item
+        merged_knowledge = [k_by_id[iid] for iid in fused_k_ids if iid in k_by_id]
 
         # Merge semantically similar entity seeds and pull their 1-hop graph neighbors.
         sim_e_ids = [
