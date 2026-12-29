@@ -8,7 +8,7 @@ Pure Python • Free-tier friendly • Runs on Android Termux & 512 MB RAM serve
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Tests](https://github.com/ipulee/sam-agent/actions/workflows/tests.yml/badge.svg)
-![Version](https://img.shields.io/badge/version-1.6.0-cyan)
+![Version](https://img.shields.io/badge/version-1.7.0-cyan)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![RAM: ~25-60MB](https://img.shields.io/badge/RAM-~25--60MB-brightgreen)
 
@@ -166,6 +166,9 @@ flowchart TD
 | `python -m sam learn <task_id> [--name slug]` | Turn a completed task into a local `SKILL.md` |
 | `python -m sam skills [name]` | List or inspect local Agent Skills (`SKILL.md`) |
 | `python -m sam mcp serve` | Run pure-Python MCP `stdio` memory server |
+| `python -m sam eval [--live-smoke]` | Run offline logic evals (+ optional 1-call live check) |
+| `python -m sam trace [--limit N]` | View local LLM latency, token, and cache hit summary |
+| `python -m sam bundle export\|import` | Create or restore a verified `.sam-bundle` archive |
 | `python -m sam doctor [--mcp-config]` | Run zero-quota diagnostics or print MCP client JSON |
 
 ---

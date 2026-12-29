@@ -5,6 +5,17 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-30
+
+### Added
+- **Trace Ledger (`sam/core/tracer.py`, `sam trace`):** Added `trace_events` table (`PRAGMA user_version = 4`) wired into `RateLimitManager` to track latency, token counts, cache hit rate, rate-limit events, and secret-scrubbed error previews locally.
+- **Eval Harness (`sam/core/eval_harness.py`, `sam eval [--live-smoke]`):** Added deterministic 0-quota logic evaluations (code-token recall, `SUPERSEDES` temporal invalidation, anti-poisoning trust downgrade, bilingual router, sandbox security, and RRF fusion) plus an optional 1-call live JSON smoke check.
+- **Portable Bundles (`sam/core/bundle.py`, `sam bundle export|import`):** Added compressed `.sam-bundle` archives with SHA-256 checksum verification containing a WAL-safe DB snapshot and optional local `skills/` (excluding `.env` files).
+- **Narrowing-Only Security Context (`sam/core/security.py`):** Added immutable `SecurityContext` ensuring delegated contexts can only tighten permissions (`auto-edit` -> `safe` -> `plan`).
+
+### Changed
+- Bumped package version to `1.7.0` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [1.6.2] - 2026-12-30
 
 ### Added

@@ -37,7 +37,10 @@ from sam.agents.manager import ExecutionPlan
 from sam.app import SAMRuntime, build_sam_runtime
 from sam.config import Settings, load_settings
 from sam.core.backup import backup_database
+from sam.core.bundle import export_bundle, import_bundle
 from sam.core.doctor import build_mcp_client_config, run_doctor_checks
+from sam.core.eval_harness import run_live_smoke, run_offline_eval
+from sam.core.tracer import summarize_traces
 from sam.core.i18n import t
 from sam.core.logging_setup import configure_logging
 from sam.core.state_manager import TaskRecord, TaskStatus
@@ -885,6 +888,8 @@ def _print_help(lang: str = "en", theme: str = "amber") -> None:
             ("/quota", "quota & model health"),
             ("/web", "local web dashboard"),
             ("/backup [dir]", "sqlite online backup"),
+            ("/trace", "latency & token summary"),
+            ("/eval", "run offline eval checks"),
             ("/doctor", "environment check"),
             ("/menu · /exit", "shortcuts · quit"),
         ]),
@@ -1085,6 +1090,21 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
 
             if raw == "/doctor":
                 _render_doctor(runtime.settings)
+                continue
+
+            if raw == "/trace":
+                st = summarize_traces(runtime.settings.db_path)
+                console.print(
+                    f"calls: {st['total_calls']}  cache_hits: {st['cache_hits']} ({st['cache_hit_pct']}%)  "
+                    f"errors: {st['errors']}  avg_latency: {st['avg_latency_ms']}ms  tokens: {st['total_tokens']}"
+                )
+                continue
+
+            if raw == "/eval":
+                results = run_offline_eval()
+                for r in results:
+                    tag = "PASS" if r.passed else "FAIL"
+                    console.print(f"[{tag}] {r.name}  [dim]{escape(r.detail)}[/dim]")
                 continue
 
             if raw == "/learn" or raw.startswith("/learn "):
@@ -1396,6 +1416,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p_doc = sub.add_parser("doctor", help="Run zero-quota diagnostics and print MCP setup config")
     p_doc.add_argument("--mcp-config", action="store_true", help="Print copy-paste MCP client JSON")
 
+    p_eval = sub.add_parser("eval", help="Run offline logic regression evals (or --live-smoke)")
+    p_eval.add_argument("--live-smoke", action="store_true", help="Also run 1 tiny live JSON call")
+
+    p_tr = sub.add_parser("trace", help="Show local LLM latency, token, and cache trace summary")
+    p_tr.add_argument("--limit", type=int, default=500, help="Max recent trace rows to aggregate")
+
+    p_bd = sub.add_parser("bundle", help="Export or import portable .sam-bundle archives")
+    bd_sub = p_bd.add_subparsers(dest="bundle_action")
+    p_bd_exp = bd_sub.add_parser("export", help="Export DB snapshot + skills to .sam-bundle")
+    p_bd_exp.add_argument("dest", nargs="?", default="backups/sam.sam-bundle", help="Output bundle path")
+    p_bd_imp = bd_sub.add_parser("import", help="Verify and import a .sam-bundle")
+    p_bd_imp.add_argument("src", help="Input .sam-bundle path")
+    p_bd_imp.add_argument("--overwrite", action="store_true", help="Overwrite existing DB file")
+
     p_fgt = sub.add_parser("forget", help="Delete one memory item or reset ALL ICM memory")
     p_fgt.add_argument("target", nargs="?", default="", help="Entity name/ID or knowledge ID")
     p_fgt.add_argument("--all", action="store_true", help="Reset ALL ICM memory (keeps tasks & quota)")
@@ -1457,7 +1491,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 async def _dispatch(args: argparse.Namespace) -> int:
-    needs_api_key = args.command in {None, "run", "ask", "resume", "backfill", "ingest", "code", "daemon"}
+    needs_api_key = args.command in {None, "run", "ask", "resume", "backfill", "ingest", "code", "daemon"} or (
+        args.command == "eval" and getattr(args, "live_smoke", False)
+    )
     settings = load_settings(require_api_key=needs_api_key)
     configure_logging(log_level=settings.log_level, log_path=settings.db_path.parent / "sam.log")
 
@@ -1530,6 +1566,33 @@ async def _dispatch(args: argparse.Namespace) -> int:
     if args.command == "doctor":
         return _render_doctor(settings, show_mcp_config=args.mcp_config)
 
+    if args.command == "trace":
+        st = summarize_traces(settings.db_path, limit=args.limit)
+        console.print(
+            f"calls: {st['total_calls']}  cache_hits: {st['cache_hits']} ({st['cache_hit_pct']}%)  "
+            f"errors: {st['errors']}  avg_latency: {st['avg_latency_ms']}ms  tokens: {st['total_tokens']}"
+        )
+        for model_name, info in st["by_model"].items():
+            console.print(f"  {escape(model_name)}: {info['calls']} calls, {info['tokens']} tok, {info['errors']} err")
+        return 0
+
+    if args.command == "bundle":
+        action = args.bundle_action or "export"
+        if action == "import":
+            res = import_bundle(args.src, target_db_path=settings.db_path, overwrite_db=args.overwrite)
+            console.print(f"imported bundle -> {res['db_path']} ({res['skills_extracted']} skill files)")
+            return 0
+        out = export_bundle(settings.db_path, args.dest)
+        console.print(f"exported bundle: {out}")
+        return 0
+
+    if args.command == "eval" and not args.live_smoke:
+        results = run_offline_eval()
+        for r in results:
+            tag = "PASS" if r.passed else "FAIL"
+            console.print(f"[{tag}] {r.name}  [dim]{escape(r.detail)}[/dim]")
+        return 0 if all(r.passed for r in results) else 1
+
     if args.command == "backup":
         path = backup_database(settings.db_path, args.dest_dir)
         console.print(f"[green]Backup tersimpan:[/green] {path}")
@@ -1562,6 +1625,13 @@ async def _dispatch(args: argparse.Namespace) -> int:
             await _run_interactive(runtime)
             return 0
         with _sigint_graceful_cancel():
+            if args.command == "eval" and args.live_smoke:
+                results = run_offline_eval()
+                results.append(await run_live_smoke(runtime))
+                for r in results:
+                    tag = "PASS" if r.passed else "FAIL"
+                    console.print(f"[{tag}] {r.name}  [dim]{escape(r.detail)}[/dim]")
+                return 0 if all(r.passed for r in results) else 1
             if args.command == "run":
                 task = await runtime.orchestrator.run_goal(args.goal, auto_approve=args.yes)
                 _render_task(runtime, task)
