@@ -134,6 +134,8 @@ flowchart TD
 | `python -m sam tasks` | List recorded tasks and progress |
 | `python -m sam resume [task_id] [--yes]` | Resume interrupted or `WAITING_QUOTA` task(s) |
 | `python -m sam show <task_id>` | Inspect task plan, subtasks, logs, and final output |
+| `python -m sam cancel <task_id>` | Cancel a pending or paused task without deleting it |
+| `python -m sam delete <task_id\|--done> [--yes]` | Delete one task or clear all finished tasks |
 
 ### Build
 | Command | Description |
