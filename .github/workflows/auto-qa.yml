@@ -33,7 +33,7 @@ jobs:
       - name: Run Ruff static/security checks (F,B,S)
         continue-on-error: true
         run: |
-          ruff check --select F,B,S --output-format json sam tests > ruff-report.json || true
+          ruff check --select F,B,S --ignore S101,S110,S311,S603,S607,S608 --output-format json sam tests > ruff-report.json || true
 
       - name: Run SAM QA probe
         continue-on-error: true

@@ -518,11 +518,11 @@ def _render_tasks(runtime: SAMRuntime) -> None:
         console.print("[dim]Belum ada tugas tercatat.[/dim]")
         return
     if _is_narrow():
-        for t in tasks:
-            prog = runtime.state_manager.get_task_progress(t.id)
+        for task in tasks:
+            prog = runtime.state_manager.get_task_progress(task.id)
             console.print(
-                f"[cyan]{t.id}[/cyan] {_styled_status(t.status.value)} "
-                f"[dim]({prog['completed']}/{prog['total']})[/dim]\n  {t.goal[:90]}"
+                f"[cyan]{task.id}[/cyan] {_styled_status(task.status.value)} "
+                f"[dim]({prog['completed']}/{prog['total']})[/dim]\n  {task.goal[:90]}"
             )
         return
     table = Table(title="Daftar Tugas SAM")
@@ -530,9 +530,9 @@ def _render_tasks(runtime: SAMRuntime) -> None:
     table.add_column("Status")
     table.add_column("Step", justify="right")
     table.add_column("Goal")
-    for t in tasks:
-        prog = runtime.state_manager.get_task_progress(t.id)
-        table.add_row(t.id, _styled_status(t.status.value), f"{prog['completed']}/{prog['total']}", t.goal[:68])
+    for task in tasks:
+        prog = runtime.state_manager.get_task_progress(task.id)
+        table.add_row(task.id, _styled_status(task.status.value), f"{prog['completed']}/{prog['total']}", task.goal[:68])
     console.print(table)
 
 

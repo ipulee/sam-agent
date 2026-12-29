@@ -139,7 +139,7 @@ class TestICMMemory(unittest.IsolatedAsyncioTestCase):
 
     async def test_decay_stale_confidence_only_affects_old_entities(self) -> None:
         old_ent = self.store.upsert_entity("Fakta Lama", confidence=0.8)
-        fresh_ent = self.store.upsert_entity("Fakta Baru", confidence=0.8)
+        self.store.upsert_entity("Fakta Baru", confidence=0.8)
 
         forty_days_ago = time.time() - (40 * 86400)
         with contextlib.closing(get_connection(self.db_path)) as conn:
