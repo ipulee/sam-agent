@@ -40,6 +40,7 @@ from sam.core.backup import backup_database
 from sam.core.bundle import export_bundle, import_bundle
 from sam.core.doctor import build_mcp_client_config, run_doctor_checks
 from sam.core.eval_harness import run_live_smoke, run_offline_eval
+from sam.core.router import route_goal_offline
 from sam.core.tracer import summarize_traces
 from sam.core.i18n import t
 from sam.core.logging_setup import configure_logging
@@ -1177,18 +1178,25 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                 )
                 continue
 
-            if raw.startswith("/ask "):
-                q = raw[len("/ask ") :].strip()
+            if raw == "/ask" or raw.startswith("/ask "):
+                q = raw[len("/ask") :].strip()
+                if not q:
+                    try:
+                        q = _read_line("ask > ")
+                    except (EOFError, KeyboardInterrupt):
+                        continue
+                    if not q:
+                        continue
                 with _sigint_graceful_cancel():
-                    with console.status("[cyan]Fast mode...[/cyan]") as st:
+                    with console.status("[cyan]thinking...[/cyan]") as st:
                         _ACTIVE_STATUS.append(st)
                         try:
                             ans = await answer_fast(runtime, q)
                         finally:
                             _ACTIVE_STATUS.pop()
-                badge = "ICM+Model" if ans.memory_used else "Model"
+                badge = "icm+model" if ans.memory_used else "model"
                 console.print(
-                    Panel(Markdown(ans.text), title=f"Fast Answer [{badge} • {ans.model}]", border_style="green")
+                    Panel(Markdown(ans.text), title=f"{badge} · {ans.model}", border_style="green")
                 )
                 continue
 
@@ -1315,9 +1323,36 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                 console.print(f"[green]Backup tersimpan:[/green] {path}")
                 continue
 
+            if raw == "/run":
+                console.print("[dim]usage: /run <goal>[/dim]")
+                continue
+            if raw.startswith("/") and not raw.startswith("/run "):
+                cmd_name = raw.split(maxsplit=1)[0]
+                console.print(f"[dim]unknown command: {escape(cmd_name)} (type /help)[/dim]")
+                continue
+
+            if not raw.startswith("/run "):
+                route = route_goal_offline(raw)
+                if route == "fast":
+                    with _sigint_graceful_cancel():
+                        with console.status("[cyan]thinking...[/cyan]") as st:
+                            _ACTIVE_STATUS.append(st)
+                            try:
+                                ans = await answer_fast(runtime, raw)
+                            finally:
+                                _ACTIVE_STATUS.pop()
+                    badge = "icm+model" if ans.memory_used else "model"
+                    console.print(
+                        Panel(Markdown(ans.text), title=f"{badge} · {ans.model}", border_style="green")
+                    )
+                    continue
+                if route == "code":
+                    console.print("[dim]tip: use /code <task> to edit workspace files, /ask <q> for quick Q&A, or /run <goal> for deep planning.[/dim]")
+                    continue
+
             goal = raw[len("/run") :].strip() if raw.startswith("/run ") else raw
             with _sigint_graceful_cancel():
-                with console.status("[cyan]SAM sedang bekerja...[/cyan]") as st:
+                with console.status("[cyan]working...[/cyan]") as st:
                     _ACTIVE_STATUS.append(st)
                     try:
                         with runtime.orchestrator.event_callback(
