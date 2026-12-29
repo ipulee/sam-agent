@@ -9,7 +9,11 @@ from unittest.mock import patch
 
 import httpx
 
-from sam.agents.coder import CoderAgent
+from sam.agents.coder import (
+    CoderAgent,
+    append_build_steer,
+    load_build_session,
+)
 from sam.agents.json_utils import extract_json_object
 from sam.config import ModelTierConfig, Settings, load_settings
 from sam.core.gemini_client import GeminiRestClient
@@ -291,6 +295,44 @@ class TestCoderAgent(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(res.status, "COMPLETED")
         self.assertEqual(res.summary, "Verified finish")
+
+    async def test_resumable_build_session_and_mid_loop_steer(self) -> None:
+        seen_prompts: list[str] = []
+        actions = [
+            {"action": "list_files", "subpath": "."},
+            {"action": "finish", "summary": "Resumed and steered cleanly."},
+        ]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            seen_prompts.append(body["contents"][0]["parts"][0]["text"])
+            return httpx.Response(200, json=_ok_json(actions.pop(0)))
+
+        settings = _make_settings(self.db_path)
+        async with GeminiRestClient(
+            api_key="k",
+            base_url=settings.gemini_api_base_url,
+            transport=httpx.MockTransport(handler),
+        ) as client:
+            limiter = RateLimitManager(settings=settings, client=client)
+            coder = CoderAgent(rate_limiter=limiter, workspace=self.ws, max_steps=1, notify_enabled=False)
+            r1 = await coder.run("Multi step task", mode="plan", db_path=self.db_path)
+            self.assertEqual(r1.status, "MAX_STEPS")
+            self.assertTrue(r1.session_id.startswith("build_"))
+
+            self.assertTrue(append_build_steer(self.db_path, r1.session_id, "Gunakan nama helper singkat"))
+            saved = load_build_session(self.db_path, "latest")
+            assert saved is not None
+            coder2 = CoderAgent(rate_limiter=limiter, workspace=self.ws, max_steps=3, notify_enabled=False)
+            r2 = await coder2.run(
+                saved["task"],
+                mode=saved["mode"],
+                db_path=self.db_path,
+                resume_from=saved,
+            )
+
+        self.assertEqual(r2.status, "COMPLETED")
+        self.assertIn("Gunakan nama helper singkat", seen_prompts[1])
 
 
 if __name__ == "__main__":

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 import logging
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from sam.agents.json_utils import extract_json_object
+from sam.core.db import get_connection, init_db
 from sam.core.notify import send_termux_notification
 from sam.core.rate_limiter import QuotaExhaustedError, RateLimitManager, estimate_tokens
 from sam.memory.icm_store import ICMStore
@@ -86,6 +91,133 @@ class BuildResult:
     elapsed_seconds: float = 0.0
     compile_check: CheckResult | None = None
     error_message: str = ""
+    session_id: str = ""
+
+
+def _new_build_session_id() -> str:
+    return f"build_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+
+
+def save_build_session(
+    db_path: Path,
+    *,
+    session_id: str,
+    task: str,
+    workspace_dir: str,
+    mode: str,
+    tier: str,
+    status: str,
+    step: int,
+    max_steps: int,
+    history: list[tuple[int, str, str]],
+    modified_files: list[str],
+    undo_batch_id: str | None,
+    steer_queue: list[str],
+    total_tokens: int,
+    summary: str = "",
+    error_message: str = "",
+) -> None:
+    """Persist resumable coding session state into SQLite `build_sessions`."""
+    init_db(db_path)
+    now = time.time()
+    with contextlib.closing(get_connection(db_path)) as conn:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO build_sessions (
+                    id, task, workspace_dir, mode, tier, status, step, max_steps,
+                    history_json, modified_files_json, undo_batch_id, steer_queue_json,
+                    total_tokens, summary, error_message, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    status = excluded.status,
+                    step = excluded.step,
+                    history_json = excluded.history_json,
+                    modified_files_json = excluded.modified_files_json,
+                    undo_batch_id = excluded.undo_batch_id,
+                    steer_queue_json = excluded.steer_queue_json,
+                    total_tokens = excluded.total_tokens,
+                    summary = excluded.summary,
+                    error_message = excluded.error_message,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    session_id,
+                    task,
+                    workspace_dir,
+                    mode,
+                    tier,
+                    status,
+                    step,
+                    max_steps,
+                    json.dumps(history, ensure_ascii=False),
+                    json.dumps(modified_files, ensure_ascii=False),
+                    undo_batch_id,
+                    json.dumps(steer_queue, ensure_ascii=False),
+                    total_tokens,
+                    summary,
+                    error_message,
+                    now,
+                    now,
+                ),
+            )
+
+
+def load_build_session(db_path: Path, session_id: str | None = None) -> dict[str, Any] | None:
+    """Load a build session by ID, or latest resumable session when session_id is None/'latest'."""
+    init_db(db_path)
+    with contextlib.closing(get_connection(db_path)) as conn:
+        if not session_id or session_id == "latest":
+            row = conn.execute(
+                """
+                SELECT * FROM build_sessions
+                WHERE status IN ('RUNNING', 'WAITING_QUOTA', 'MAX_STEPS', 'LOOP_GUARD')
+                ORDER BY updated_at DESC LIMIT 1
+                """
+            ).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM build_sessions WHERE id = ?", (session_id,)).fetchone()
+    if row is None:
+        return None
+    raw_history = json.loads(str(row["history_json"] or "[]"))
+    history = [(int(item[0]), str(item[1]), str(item[2])) for item in raw_history if len(item) == 3]
+    return {
+        "id": str(row["id"]),
+        "task": str(row["task"]),
+        "workspace_dir": str(row["workspace_dir"]),
+        "mode": str(row["mode"]),
+        "tier": str(row["tier"]),
+        "status": str(row["status"]),
+        "step": int(row["step"]),
+        "max_steps": int(row["max_steps"]),
+        "history": history,
+        "modified_files": list(json.loads(str(row["modified_files_json"] or "[]"))),
+        "undo_batch_id": row["undo_batch_id"],
+        "steer_queue": list(json.loads(str(row["steer_queue_json"] or "[]"))),
+        "total_tokens": int(row["total_tokens"]),
+        "summary": str(row["summary"] or ""),
+        "error_message": str(row["error_message"] or ""),
+    }
+
+
+def append_build_steer(db_path: Path, session_id: str, note: str) -> bool:
+    """Queue a mid-loop user steering note for an existing build session."""
+    cleaned = note.strip()
+    if not cleaned:
+        return False
+    sess = load_build_session(db_path, session_id)
+    if sess is None:
+        return False
+    queue = list(sess["steer_queue"])
+    queue.append(cleaned)
+    now = time.time()
+    with contextlib.closing(get_connection(db_path)) as conn:
+        with conn:
+            conn.execute(
+                "UPDATE build_sessions SET steer_queue_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(queue, ensure_ascii=False), now, str(sess["id"])),
+            )
+    return True
 
 
 class CoderAgent:
@@ -289,8 +421,12 @@ class CoderAgent:
         auto_approve: bool = False,
         approval_callback: BuildApprovalCallback | None = None,
         on_event: BuildEventCallback | None = None,
+        db_path: Path | None = None,
+        session_id: str | None = None,
+        resume_from: dict[str, Any] | None = None,
+        steer_queue: list[str] | None = None,
     ) -> BuildResult:
-        """Execute a bounded ReAct coding loop with live resource meter and py_compile check."""
+        """Execute a bounded, resumable ReAct coding loop with optional mid-loop /steer."""
         cleaned_task = task.strip()
         if not cleaned_task:
             raise ValueError("Coding task must not be empty.")
@@ -299,11 +435,22 @@ class CoderAgent:
             raise ValueError(f"Unsupported mode '{mode}'. Choose from {ALLOWED_BUILD_MODES}.")
 
         started = time.monotonic()
-        undo_batch_id = self._ws.new_undo_batch_id()
-        modified_files: list[str] = []
-        history: list[tuple[int, str, str]] = []
+        active_session_id = session_id or (
+            str(resume_from["id"]) if resume_from else _new_build_session_id()
+        )
+        undo_batch_id = (
+            str(resume_from["undo_batch_id"])
+            if resume_from and resume_from.get("undo_batch_id")
+            else self._ws.new_undo_batch_id()
+        )
+        modified_files: list[str] = list(resume_from["modified_files"]) if resume_from else []
+        history: list[tuple[int, str, str]] = list(resume_from["history"]) if resume_from else []
+        start_step = (int(resume_from["step"]) + 1) if resume_from else 1
+        pending_steer: list[str] = list(steer_queue or [])
+        if resume_from and resume_from.get("steer_queue"):
+            pending_steer.extend(str(s) for s in resume_from["steer_queue"])
         initial_ctx = self._build_initial_context(cleaned_task)
-        total_tokens = 0
+        total_tokens = int(resume_from["total_tokens"]) if resume_from else 0
         final_summary = ""
         compile_check: CheckResult | None = None
         reached_max_steps = False
@@ -316,7 +463,38 @@ class CoderAgent:
             if on_event is not None:
                 on_event(msg)
 
-        for step in range(1, self._max_steps + 1):
+        def _checkpoint(status: str, cur_step: int, err: str = "") -> None:
+            if db_path is None:
+                return
+            save_build_session(
+                db_path,
+                session_id=active_session_id,
+                task=cleaned_task,
+                workspace_dir=str(self._ws.root),
+                mode=active_mode,
+                tier=self._tier,
+                status=status,
+                step=cur_step,
+                max_steps=self._max_steps,
+                history=history,
+                modified_files=modified_files,
+                undo_batch_id=undo_batch_id if modified_files else None,
+                steer_queue=pending_steer,
+                total_tokens=total_tokens,
+                summary=final_summary,
+                error_message=err,
+            )
+
+        for step in range(start_step, self._max_steps + 1):
+            if db_path is not None:
+                stored = load_build_session(db_path, active_session_id)
+                if stored and stored["steer_queue"]:
+                    pending_steer.extend(str(s) for s in stored["steer_queue"])
+            while pending_steer:
+                note = pending_steer.pop(0)
+                history.append((step, "user_steer", f"User steering note: {note}"))
+                _emit(f"[Steer] Applied note: {note}")
+
             prompt = (
                 f"Permission Mode: {active_mode}\n"
                 f"Coding Task:\n{cleaned_task}\n\n"
@@ -341,6 +519,7 @@ class CoderAgent:
                     f"Quota habis di step {step}/{self._max_steps}.",
                     enabled=self._notify_enabled,
                 )
+                _checkpoint("WAITING_QUOTA", max(0, step - 1), f"QuotaExhaustedError: {exc}")
                 return BuildResult(
                     status="WAITING_QUOTA",
                     mode=active_mode,
@@ -351,6 +530,7 @@ class CoderAgent:
                     total_tokens=total_tokens,
                     elapsed_seconds=elapsed,
                     error_message=f"QuotaExhaustedError: {exc}",
+                    session_id=active_session_id,
                 )
 
             step_tokens = (response.input_tokens + response.output_tokens) or (
@@ -420,6 +600,7 @@ class CoderAgent:
                 break
 
             history.append((step, action_label, observation))
+            _checkpoint("RUNNING", step)
             sig = f"{action_label}|{observation[:80]}"
             recent_signatures.append(sig)
             if len(recent_signatures) >= 3 and len(set(recent_signatures[-3:])) == 1:
@@ -462,4 +643,5 @@ class CoderAgent:
             total_tokens=total_tokens,
             elapsed_seconds=elapsed,
             compile_check=compile_check,
+            session_id=active_session_id,
         )
