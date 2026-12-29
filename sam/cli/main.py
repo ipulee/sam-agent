@@ -22,7 +22,13 @@ from rich.table import Table
 from rich.text import Text
 
 from sam import __version__
-from sam.agents.coder import ALLOWED_BUILD_MODES, BuildResult, CoderAgent
+from sam.agents.coder import (
+    ALLOWED_BUILD_MODES,
+    BuildResult,
+    CoderAgent,
+    append_build_steer,
+    load_build_session,
+)
 from sam.agents.fast_mode import answer_fast
 from sam.agents.manager import ExecutionPlan
 from sam.app import SAMRuntime, build_sam_runtime
@@ -237,6 +243,8 @@ def _render_build_result(result: BuildResult) -> None:
         f"{result.elapsed_seconds:.1f}s\n"
         f"File: {files_txt}  •  py_compile: {compile_txt}"
     )
+    if result.session_id:
+        meta += f"\nSession: [dim]{result.session_id}[/dim]"
     if result.undo_batch_id:
         meta += f"\nUndo ID: [dim]{result.undo_batch_id}[/dim] (ketik [cyan]/undo[/cyan] untuk rollback)"
     border = "green" if result.status == "COMPLETED" else "yellow"
@@ -257,8 +265,23 @@ async def _run_build_session(
     max_steps: int,
     auto_approve: bool,
     remember: bool = True,
+    resume_session_id: str | None = None,
 ) -> int:
-    ws = WorkspaceSandbox(workspace_dir, undo_dir=runtime.settings.db_path.parent / "undo")
+    resume_data = None
+    active_task = task_text
+    active_mode = mode
+    active_ws_dir = workspace_dir
+    if resume_session_id:
+        resume_data = load_build_session(runtime.settings.db_path, resume_session_id)
+        if resume_data is None:
+            console.print(f"[yellow]No resumable build session found ({escape(resume_session_id)}).[/yellow]")
+            return 1
+        active_task = active_task or str(resume_data["task"])
+        active_mode = str(resume_data["mode"])
+        active_ws_dir = Path(str(resume_data["workspace_dir"]))
+        console.print(f"[cyan]Resuming build session:[/cyan] {resume_data['id']} (step {resume_data['step']})")
+
+    ws = WorkspaceSandbox(active_ws_dir, undo_dir=runtime.settings.db_path.parent / "undo")
     coder = CoderAgent(
         rate_limiter=runtime.rate_limiter,
         workspace=ws,
@@ -269,11 +292,13 @@ async def _run_build_session(
     )
     callback = None if auto_approve else _prompt_build_approval
     result = await coder.run(
-        task_text,
-        mode=mode,
+        active_task,
+        mode=active_mode,
         auto_approve=auto_approve,
         approval_callback=callback,
         on_event=lambda msg: console.print(msg, style="dim", markup=False),
+        db_path=runtime.settings.db_path,
+        resume_from=resume_data,
     )
     _render_build_result(result)
 
@@ -912,6 +937,17 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                     )
                 continue
 
+            if raw.startswith("/steer "):
+                parts = raw[len("/steer ") :].strip().split(maxsplit=1)
+                if len(parts) < 2:
+                    console.print("[red]Pakai: /steer <session_id|latest> <arahan>[/red]")
+                    continue
+                if append_build_steer(runtime.settings.db_path, parts[0], parts[1]):
+                    console.print(f"[green]Steer queued for[/green] {escape(parts[0])}")
+                else:
+                    console.print(f"[yellow]Build session not found:[/yellow] {escape(parts[0])}")
+                continue
+
             if raw == "/undo":
                 _handle_undo(runtime.settings, workspace_dir=build_dir)
                 continue
@@ -1132,13 +1168,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_web.add_argument("--port", type=int, default=8765, help="Bind port (default: 8765)")
 
     p_code = sub.add_parser("code", help="Run Build Mode coding agent inside a workspace sandbox")
-    p_code.add_argument("task", help="Coding instruction")
+    p_code.add_argument("task", nargs="?", default="", help="Coding instruction")
     p_code.add_argument("--dir", dest="workspace_dir", default=None, help="Target workspace directory")
     p_code.add_argument("--mode", choices=ALLOWED_BUILD_MODES, default=None, help="Permission mode")
     p_code.add_argument("--tier", choices=("brain", "hands"), default=None, help="Model tier")
     p_code.add_argument("--steps", type=int, default=None, help="Max tool-loop steps")
     p_code.add_argument("--yes", action="store_true", help="Auto-approve file edits and checks")
     p_code.add_argument("--no-remember", action="store_true", help="Do not save build note to ICM")
+    p_code.add_argument("--resume", nargs="?", const="latest", default=None, help="Resume a saved build session")
 
     p_undo = sub.add_parser("undo", help="Roll back the latest Build Mode edit batch")
     p_undo.add_argument("--dir", dest="workspace_dir", default=None, help="Workspace directory")
@@ -1299,6 +1336,9 @@ async def _dispatch(args: argparse.Namespace) -> int:
                     )
                 return 0
             if args.command == "code":
+                if not args.task and not args.resume:
+                    console.print("[red]Provide a coding task or --resume [session_id].[/red]")
+                    return 1
                 ws_dir = Path(args.workspace_dir) if args.workspace_dir else settings.build_workspace_dir
                 mode = args.mode or settings.build_default_mode
                 tier = args.tier or settings.build_model_tier
@@ -1312,6 +1352,7 @@ async def _dispatch(args: argparse.Namespace) -> int:
                     max_steps=steps,
                     auto_approve=args.yes,
                     remember=not args.no_remember,
+                    resume_session_id=args.resume,
                 )
             if args.command == "daemon":
                 from sam.core.daemon import run_daemon_loop
