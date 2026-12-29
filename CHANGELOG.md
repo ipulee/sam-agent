@@ -5,6 +5,17 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-29
+
+### Added
+- **Scheduler & Prospective Memory (`sam/core/scheduler.py`, `sam schedule`):** SQLite `scheduled_jobs` table (`PRAGMA user_version = 3`) supporting recurring workflows (`dream`, `backup`, `ingest`, `goal`) and one-shot reminders executed automatically by `sam daemon`.
+- **Bounded Parallel DAG (`sam/agents/orchestrator.py`):** Runs up to 2 independent ready subtasks concurrently via `asyncio.Semaphore(2)` while preserving durable SQLite checkpoints.
+- **Skill Synthesizer (`sam/skills/learner.py`, `sam learn <task_id>`):** Converts completed tasks into valid, secret-scrubbed local `SKILL.md` files with zero extra API quota.
+- **Token-Authenticated Web Control (`sam/web/server.py`, `SAM_WEB_TOKEN`):** Adds Bearer-token + `Host`/`Origin`-guarded `POST /api/control/dream`, `/api/control/backup`, and `/api/control/schedule` endpoints (disabled / read-only by default when unset).
+
+### Changed
+- Bumped package version to `1.6.0` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [1.5.0] - 2026-12-29
 
 ### Added
