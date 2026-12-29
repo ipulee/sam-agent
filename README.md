@@ -1,4 +1,10 @@
+<div align="center">
+
 # Sovereign Agentic Memory (SAM)
+
+**A lightweight autonomous multi-agent & coding agent with permanent SQLite semantic graph memory.**
+
+Pure Python • Free-tier friendly • Runs on Android Termux & 512 MB RAM servers.
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Tests](https://github.com/ipulee/sam-agent/actions/workflows/tests.yml/badge.svg)
@@ -6,49 +12,103 @@
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![RAM: ~25-60MB](https://img.shields.io/badge/RAM-~25--60MB-brightgreen)
 
-**Sovereign Agentic Memory (SAM)** is an ultra-lightweight, autonomous multi-agent orchestrator with long-term **semantic graph memory (ICM)** built on **SQLite (WAL + FTS5 + pure-Python `float32` vectors)**.
+[Quick Start](#quick-start) • [Features](#features) • [Commands](#cli-commands) • [Web Dashboard](#web-dashboard) • [MCP Integration](#use-sam-memory-in-claude-code--opencode--cursor)
 
-Built specifically to run smoothly on **free-tier Gemini / Gemma 4 APIs** and low-resource devices like **Termux (Android)** and **512 MB RAM containers/VPS** — with zero heavy native dependencies (no PyTorch, NumPy, FAISS, ChromaDB, or Node build steps).
+</div>
 
 ---
 
-## Key Features
+## Why SAM?
 
-- **Manager–Worker Orchestration (Mini-DAG):**
-  `ManagerAgent` decomposes complex goals into dependency-aware subtasks (`researcher`, `summarizer`, `writer`, `coder`) and synthesizes the final response.
-- **Armored Free-Tier `RateLimitManager`:**
-  - Single-door gateway enforcing sliding-window **RPM & TPM** limits.
-  - Persistent daily **RPD** tracking per tier and per model in SQLite.
-  - **Fail-fast daily `429` detection** + automatic **multi-model fallback chain** (e.g., `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemma-4-31b-it`).
-  - Automatic Gemma 4 `"thought": true` filtering, deprecated `temperature` omission for newer Gemini models, and conservative 14K TPM cap on Gemma 4.
-  - SHA-256 SQLite prompt caching to avoid wasting quota on repeated calls.
-- **Durable `StateManager` (Crash & Quota Safe):**
-  Every subtask is checkpointed in SQLite WAL mode. If Termux closes or daily quota runs out mid-task, SAM parks cleanly in `WAITING_QUOTA` and resumes right where it stopped.
+Most agent frameworks are heavy, eat API quota fast, and forget everything when you close the terminal. **SAM** takes the opposite approach:
+
+- **Ultra-lightweight (~25–60 MB RAM):** Pure Python only (`httpx`, `python-dotenv`, `rich`, `beautifulsoup4` + stdlib). No PyTorch, NumPy, FAISS, ChromaDB, Docker, or Node build steps.
+- **Built for Free-Tier APIs:** Smart rate limiting, caching, circuit breaker, and automatic fallback across Gemini, Gemma 4, Groq, OpenRouter, OpenAI-compatible APIs, and local Ollama.
+- **Memory That Actually Stays With You:** Stores facts, entity relationships, and vectors inside a single portable SQLite file (`data/sam.db`) that you can back up or move between Termux and a VPS.
+- **Safe & Resumable:** Checkpoints every task and coding session in SQLite. If your phone closes or daily quota runs out, SAM pauses cleanly and resumes right where it left off.
+
+---
+
+## Quick Start
+
+### 1. Install
+
+```bash
+git clone https://github.com/ipulee/sam-agent.git
+cd sam-agent
+python -m venv .venv      # optional on Termux
+source .venv/bin/activate
+pip install -e .          # or: pip install -r requirements.txt
+```
+
+### 2. Configure API Keys
+
+```bash
+cp .env.example .env
+nano .env
+```
+
+Set your free Google AI Studio key in `GEMINI_API_KEY` (or configure `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_COMPAT_BASE_URL`, or local `ollama:` models).
+
+> **Free-tier tip:** Gemini quotas are counted **per Google Cloud Project**, not per API key. Avoid `gemini-2.5-flash-lite` on new projects. The default `.env.example` already uses active free-tier defaults (`gemini-3.5-flash-lite` + `gemma-4-26b-a4b-it`).
+
+### 3. Verify & Launch
+
+```bash
+python -m sam doctor      # zero-quota environment check
+python -m sam             # open interactive CLI
+```
+
+In the interactive CLI, use the quick menu (`1`–`9`, `c`, `0`), type `/command`, or just enter a goal directly.
+
+### Try It Out
+
+```bash
+# Quick 1-call question backed by long-term memory
+python -m sam ask "What did we decide about SQLite backups?"
+
+# Multi-step research & synthesis (Manager -> Workers -> Critic -> Memory)
+python -m sam run "Compare SQLite WAL vs rollback journal for Termux"
+
+# Workspace-locked coding agent with diffs and instant undo
+python -m sam code "Add a small CSV helper and unit tests" --mode safe
+
+# Resume the latest paused or unfinished coding session
+python -m sam code --resume
+
+# Search your 2-hop semantic knowledge graph
+python -m sam memory "SQLite"
+```
+
+---
+
+## Features
+
+- **Manager–Worker Orchestration:** Breaks complex goals into dependency-aware subtasks (`researcher`, `summarizer`, `writer`, `coder`), verifies drafts with `CriticAgent`, and saves takeaways automatically.
+- **Armored `RateLimitManager`:** Single gateway with sliding-window RPM/TPM limits, persistent daily RPD ledger, SHA-256 caching, fail-fast daily `429` handling, persistent circuit breaker, and cross-provider fallback.
 - **Hybrid ICM Semantic Memory:**
-  Distills completed tasks into deduplicated **entities**, directed **relations**, and **knowledge notes** indexed with:
-  1. **SQLite FTS5** (keyword BM25 search)
-  2. **`gemini-embedding-2` vectors** (pure-Python `struct` + `math` cosine similarity, 768 dims ≈ 3 KB/item, automatic fallback if offline)
-  3. **2-hop graph traversal** feeding relevant memory back to the Manager before planning.
-- **Single-Call `CriticAgent`:**
-  Checks synthesized drafts against worker evidence for fabricated facts or invented URLs before saving to permanent memory.
-- **Termux-First CLI + Zero-Dependency Web Dashboard:**
-  - Interactive `rich` CLI with `readline` arrow-key/history support, numbered quick menu for mobile keyboards, Markdown output, spinners, and narrow-screen cards.
-  - Read-only local web dashboard (`python -m sam web`) powered by stdlib `ThreadingHTTPServer` and an interactive, cooled (zero-jitter) HTML5 Canvas **ICM Graph Visualizer**.
-- **Build Mode ("Claude Code on Phone" — `sam code`):**
-  Workspace-locked coding agent with `plan` / `safe` / `auto-edit` modes, colored unified diffs, Python `ast` symbol outlines (saving 70%+ input tokens), live token/quota meter, `py_compile` self-check, instant multi-step `sam undo` rollback, and zero-quota `sam verify`.
-- **WAL-Safe Online Backups:**
-  Consistent snapshots using SQLite's native `backup()` API with automatic retention pruning.
+  - Combines **SQLite FTS5** (code-friendly tokenizer keeping `_`, `.`, `-`; `topic` weighted 2x over `content`), **768d `float32` vectors** (`gemini-embedding-2`), and **2-hop graph traversal** fused via **Reciprocal Rank Fusion (`k=60`)**.
+  - Automatic `>3000` vector pre-filter, soft-archive filtering, temporal `valid_from`/`invalid_at` tracking on `SUPERSEDES`, and optional decision `rationale` (ADR) notes.
+  - Trust tiers (`manual > build > local_file > mcp > web`), regex anti-poisoning sanitizer, secret scrubbing, and reversible 0-LLM hygiene (`sam dream --dry-run` / `--undo`).
+- **Build Mode (`sam code`):**
+  - Workspace-locked sandbox with `plan`, `safe`, and `auto-edit` modes, colored unified diffs, Python `ast` symbol outlines, read-only git context (`status`/`diff`/`log`), and cross-step signature contract guard.
+  - Resumable sessions (`build_sessions`), mid-loop `/steer`, auto `py_compile`, loop/proof guards, multi-step `sam undo` rollback, and zero-quota `sam verify`.
+- **Automation, Skills & MCP:**
+  - Chunked document ingestion (`sam ingest`) with SHA-256 dedup and zero-LLM Obsidian `[[wikilinks]]` sync.
+  - Lightweight 24/7 companion (`sam daemon --with-web --wake-lock`) for auto-resume, atomic inbox ingestion, and daily memory cleanup.
+  - `SKILL.md` progressive-disclosure loader (`sam skills`), zero-dependency MCP `stdio` server (`sam mcp serve`), and pure-Python `MCPStdioClient`.
+- **Bilingual CLI (`en` / `id`):** Set `SAM_LANG=en` (default) or `SAM_LANG=id` in `.env`. Graceful `1x Ctrl+C` cancellation keeps progress safe in SQLite.
 
 ---
 
-## Architecture Overview
+## Architecture
 
 ```mermaid
 flowchart TD
-    U["User Goal (CLI / Resume)"] --> O["Orchestrator"]
-    O <-->|"2-hop Hybrid Recall"| M[("ICM Memory (SQLite)<br/>Entities • Relations • FTS5 • Vectors")]
+    U["User Goal / CLI / Daemon"] --> O["Orchestrator"]
+    O <-->|"Hybrid RRF + 2-hop Recall"| M[("ICM Memory (SQLite)<br/>Entities • Relations • FTS5 • Vectors")]
     O --> MG["ManagerAgent<br/>(brain tier)"]
-    MG -->|"DAG Subtasks"| W["Workers (hands/brain tiers)<br/>Researcher • Summarizer • Writer • Coder"]
+    MG -->|"DAG Subtasks"| W["Workers<br/>Researcher • Summarizer • Writer • Coder"]
     W -->|"Evidence"| MG
     MG -->|"Final Draft"| C["CriticAgent<br/>(hands tier)"]
     C -->|"Verified Facts"| CUR["MemoryCurator"]
@@ -57,116 +117,93 @@ flowchart TD
     W -.-> RL
     C -.-> RL
     CUR -.-> RL
-    RL["RateLimitManager<br/>RPM/TPM • Persistent RPD • Cache • Fallback Chain"]
-    RL --> G["Gemini / Gemma 4 REST (httpx)<br/>+ DuckDuckGo HTML Search (free)"]
+    RL["RateLimitManager<br/>RPM/TPM • RPD • Cache • Circuit Breaker • Fallback"]
+    RL --> G["Gemini / Gemma 4 REST • Groq • OpenRouter • Ollama<br/>+ DuckDuckGo HTML Search"]
 ```
-
----
-
-## Quick Start (Termux Android & Linux)
-
-### 1. Clone & Install
-
-```bash
-git clone https://github.com/ipulee/sam-agent.git
-cd sam-agent
-python -m venv .venv   # optional on Termux
-source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-### 2. Configure `.env`
-
-```bash
-cp .env.example .env
-nano .env
-```
-
-Set your free Google AI Studio API key in `GEMINI_API_KEY`.
-
-> **Important Free-Tier Notes:**
-> - Quotas are enforced **per Google Cloud Project**, not per API key.
-> - Do **not** use `gemini-2.5-flash-lite` on new projects (restricted to prior 2.5 users).
-> - Default configuration pairs **`gemini-3.5-flash-lite`** (`brain`, 500 RPD / 250K TPM) with **`gemma-4-26b-a4b-it`** (`hands`, 14.4K RPD / 16K TPM cap) plus fallback chains.
-
-### 3. Run Tests (Uses Zero API Quota)
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-### 4. Launch SAM
-
-```bash
-python -m sam
-```
-
-Use the numbered quick menu (`1`–`8`, `0`), slash commands (`/tasks`, `/memory`, `/quota`, `/backfill`, `/backup`, `/web`), or simply type a goal directly.
 
 ---
 
 ## CLI Commands
 
+### Agent
 | Command | Description |
 | :--- | :--- |
-| `python -m sam` | Launch interactive CLI (Termux-friendly menu + `readline`) |
-| `python -m sam run "<goal>" [--yes]` | Run a single goal (`--yes` skips HITL approval gate) |
+| `python -m sam` | Launch interactive CLI (quick menu + `readline` history) |
+| `python -m sam run "<goal>" [--yes]` | Run a deep multi-agent goal (`--yes` skips approval gate) |
+| `python -m sam ask "<question>"` | Fast 1-call answer grounded in hybrid ICM memory |
+| `python -m sam tasks` | List recorded tasks and progress |
+| `python -m sam resume [task_id] [--yes]` | Resume interrupted or `WAITING_QUOTA` task(s) |
+| `python -m sam show <task_id>` | Inspect task plan, subtasks, logs, and final output |
+
+### Build
+| Command | Description |
+| :--- | :--- |
 | `python -m sam code "<task>" [--dir D] [--mode M] [--resume [ID]]` | Run or resume Build Mode coding loop (`plan` / `safe` / `auto-edit`) |
 | `python -m sam undo [--dir D]` | Roll back the latest Build Mode edit batch |
 | `python -m sam verify [file] [--dir D]` | Run zero-quota `py_compile` / `unittest` check |
-| `python -m sam ask "<question>"` | Fast 1-call answer backed by hybrid ICM memory |
-| `python -m sam tasks` | List recorded tasks and step progress |
-| `python -m sam resume [task_id] [--yes]` | Resume interrupted or `WAITING_QUOTA` task(s) |
-| `python -m sam show <task_id>` | Inspect task plan, subtasks, logs, and final output |
-| `python -m sam memory [query]` | Show ICM stats, top entities, or 2-hop subgraph recall |
+
+*(Inside interactive CLI, use `/steer <session_id|latest> <note>` to guide a coding session mid-loop.)*
+
+### Memory
+| Command | Description |
+| :--- | :--- |
+| `python -m sam memory [query]` | Show ICM stats, top entities, or 2-hop hybrid search |
+| `python -m sam ingest [dir] [--keep]` | Chunk and ingest `.md`/`.txt`/`.py`/`.json`/`.csv` from `inbox/` |
+| `python -m sam export [dir]` | Export ICM graph as an Obsidian Markdown vault |
+| `python -m sam backfill [--limit N]` | Generate `gemini-embedding-2` vectors for legacy entries |
+| `python -m sam dream [--dry-run] [--undo]` | Run 0-LLM memory hygiene (cache GC, dedup, decay, soft-archive) |
 | `python -m sam forget <name\|id>` | Delete one entity/note, its relations, and vector |
 | `python -m sam forget --all [--yes]` | Reset all ICM memory (keeps tasks & quota) |
-| `python -m sam dream [--dry-run] [--undo]` | Run 0-LLM memory hygiene (cache GC, dedup, decay, soft-archive) |
-| `python -m sam export [dir]` | Export ICM graph as an Obsidian Markdown vault |
-| `python -m sam ingest [dir]` | Ingest local `.md`/`.txt`/`.py`/`.json`/`.csv` files from `inbox/` |
-| `python -m sam quota` | View persistent daily quota usage |
-| `python -m sam backfill [--limit N]` | Generate `gemini-embedding-2` vectors for legacy memories |
+
+### System
+| Command | Description |
+| :--- | :--- |
+| `python -m sam daemon [--with-web] [--wake-lock] [--once]` | Run 24/7 companion loop (auto-resume, inbox, daily dream) |
+| `python -m sam web [--host H] [--port P]` | Start local Web Dashboard (`http://127.0.0.1:8765`) |
+| `python -m sam quota` | View daily quota and per-model circuit breaker health |
 | `python -m sam backup [dir]` | Create a WAL-safe online SQLite backup |
-| `python -m sam daemon [--with-web] [--wake-lock] [--once]` | Run lightweight 24/7 companion loop (auto-resume, inbox, daily dream) |
-| `python -m sam web [--host H] [--port P]` | Start local Web Dashboard & ICM Graph Visualizer (`127.0.0.1:8765`) |
 | `python -m sam skills [name]` | List or inspect local Agent Skills (`SKILL.md`) |
-| `python -m sam mcp serve` | Run zero-dependency MCP `stdio` memory server for Claude Code / OpenCode / Cursor |
-| `python -m sam doctor [--mcp-config]` | Run zero-quota diagnostics or print MCP client JSON config |
+| `python -m sam mcp serve` | Run pure-Python MCP `stdio` memory server |
+| `python -m sam doctor [--mcp-config]` | Run zero-quota diagnostics or print MCP client JSON |
 
 ---
 
-## Local Web Dashboard & ICM Graph Visualizer
+## Web Dashboard
 
 ```bash
 python -m sam web
 ```
 
-Open **`http://127.0.0.1:8765`** in your mobile or desktop browser to:
-- Explore your **ICM semantic graph** (cooled zero-jitter force layout, directional arrowheads, drag/pan/zoom, fit-to-view, 2-line wrapped labels, tap-to-inspect).
-- Monitor **Tasks**, **Memory Search (2-hop)**, and **Per-Model Daily Quota**.
-
-The dashboard is read-only and bound to `127.0.0.1` by default.
+Open **`http://127.0.0.1:8765`** to explore your **ICM semantic graph** (cooled zero-jitter Canvas layout, arrowheads, drag/pan/zoom, tap-to-inspect), monitor **Tasks**, run **2-hop Memory Search**, and inspect **Per-Model Quota & Cooldowns**. Read-only and bound to `127.0.0.1` by default.
 
 ---
 
-## Use SAM Memory Inside Claude Code / OpenCode / Cursor (MCP)
+## Use SAM Memory in Claude Code / OpenCode / Cursor
 
-SAM ships a zero-dependency pure-Python MCP `stdio` server — no Docker, no heavy SDKs, and zero extra API quota.
-
-Generate your ready-to-paste client config:
+Generate a ready-to-paste MCP `stdio` config (zero extra dependencies, zero API quota):
 
 ```bash
 python -m sam doctor --mcp-config
 ```
 
-Paste the JSON output into your MCP client config (`mcpServers`), and your coding agent immediately gains persistent SQLite Graph + FTS5 memory (`icm_search`, `icm_remember`, `icm_list_entities`, `icm_stats`, `icm_forget`) with automatic secret redaction.
+Paste the JSON output into your MCP client's `mcpServers` config to expose `icm_search`, `icm_remember`, `icm_list_entities`, `icm_stats`, and `icm_forget` with automatic secret redaction.
 
 ---
 
-## Security & Privacy Notes
+## Development & Tests
 
-- Never commit `.env`, `data/`, or `backups/`.
-- Move your memory between devices (e.g., Termux → VPS) by transferring a file created via `python -m sam backup`, **not** through Git.
+Run the full mocked test suite (zero live API calls):
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+---
+
+## Security & Privacy
+
+- Never commit `.env`, `data/`, `backups/`, `exports/`, `inbox/`, or `workspace/`.
+- Move your memory between devices (e.g., Termux → VPS) using a snapshot created by `python -m sam backup`, **not** through Git.
 
 ## License
 
