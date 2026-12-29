@@ -15,6 +15,9 @@ from datetime import datetime
 from pathlib import Path
 
 from sam.app import SAMRuntime
+from sam.core.backup import backup_database
+from sam.core.notify import send_termux_notification
+from sam.core.scheduler import get_due_jobs, mark_job_ran
 from sam.core.state_manager import TaskStatus
 from sam.core.time_utils import resolve_tz
 from sam.memory.dream import run_dream_cycle
@@ -32,6 +35,7 @@ class DaemonTickReport:
     inbox_failed: int = 0
     dream_ran: bool = False
     dream_changes: int = 0
+    scheduled_ran: int = 0
 
 
 def _run_termux_cmd(binary_name: str) -> bool:
@@ -149,6 +153,33 @@ async def run_daemon_tick(
         dream_changes = report.total_changes()
         next_dream_date = today
 
+    # 4. Run up to 3 due scheduled jobs / prospective memory reminders.
+    scheduled_ran = 0
+    for job in get_due_jobs(runtime.settings.db_path, limit=3):
+        status = "OK"
+        try:
+            if job.kind == "dream":
+                run_dream_cycle(runtime.settings.db_path, dry_run=False)
+            elif job.kind == "backup":
+                backup_database(runtime.settings.db_path, "backups")
+            elif job.kind == "reminder":
+                send_termux_notification(
+                    f"SAM: {job.name}",
+                    job.payload or job.name,
+                    enabled=runtime.settings.termux_notify_enabled,
+                )
+                status = "NOTIFIED"
+            elif job.kind == "ingest":
+                target = job.payload or str(inbox_dir)
+                await ingest_directory(runtime, target, max_files=3)
+            elif job.kind == "goal" and job.payload:
+                await runtime.orchestrator.run_goal(job.payload, auto_approve=True)
+            scheduled_ran += 1
+        except Exception as exc:
+            status = f"ERR: {exc}"[:75]
+            logger.warning("Scheduled job %s (%s) failed: %s", job.id, job.kind, exc)
+        mark_job_ran(runtime.settings.db_path, job.id, status=status)
+
     return (
         DaemonTickReport(
             resumed_tasks=resumed_tasks,
@@ -156,6 +187,7 @@ async def run_daemon_tick(
             inbox_failed=inbox_failed,
             dream_ran=dream_ran,
             dream_changes=dream_changes,
+            scheduled_ran=scheduled_ran,
         ),
         next_dream_date,
     )

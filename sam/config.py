@@ -72,6 +72,7 @@ class Settings:
     build_workspace_dir: Path = Path("workspace")
     termux_notify_enabled: bool = True
     lang: str = "en"
+    web_token: str = ""
 
     def get_provider(self, name: str) -> ProviderConfig | None:
         key = name.strip().lower()
@@ -261,4 +262,5 @@ def load_settings(
         build_workspace_dir=Path(os.getenv("BUILD_WORKSPACE_DIR", "workspace").strip() or "workspace"),
         termux_notify_enabled=_parse_bool(os.getenv("TERMUX_NOTIFY"), True),
         lang=normalize_lang(os.getenv("SAM_LANG", "en")),
+        web_token=os.getenv("SAM_WEB_TOKEN", "").strip(),
     )

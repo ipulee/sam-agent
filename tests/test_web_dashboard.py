@@ -130,6 +130,71 @@ class TestWebDashboard(unittest.TestCase):
             self._get("/api/tasks/tidak_ada")
         self.assertEqual(ctx.exception.code, 404)
 
+    def test_control_endpoints_require_token_and_origin_guard(self) -> None:
+        # Default server has no SAM_WEB_TOKEN -> 403 Forbidden
+        req_no_tok = urllib.request.Request(
+            self.base_url + "/api/control/dream",
+            data=b'{"dry_run": true}',
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req_no_tok, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+
+        # Token-enabled server accepts valid Bearer token and blocks mismatched Origin
+        tok_settings = Settings(
+            gemini_api_key="",
+            gemini_api_base_url="https://example.test/v1beta",
+            brain=ModelTierConfig("brain", "gemini-3.5-flash-lite", 12, 200000, 450),
+            hands=ModelTierConfig("hands", "gemma-4-26b-a4b-it", 20, 12000, 10000),
+            http_timeout_seconds=10.0,
+            max_retry_attempts=2,
+            cache_enabled=True,
+            cache_ttl_hours=24,
+            approval_call_threshold=5,
+            db_path=self.db_path,
+            log_level="INFO",
+            quota_reset_tz="America/Los_Angeles",
+            web_token="secret-token-123",
+        )
+        srv = create_dashboard_server(tok_settings, host="127.0.0.1", port=0)
+        url = f"http://127.0.0.1:{srv.server_address[1]}"
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            bad_origin = urllib.request.Request(
+                url + "/api/control/dream",
+                data=b'{"dry_run": true}',
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer secret-token-123",
+                    "Origin": "https://evil.example",
+                },
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx_org:
+                urllib.request.urlopen(bad_origin, timeout=5)
+            self.assertEqual(ctx_org.exception.code, 403)
+
+            ok_req = urllib.request.Request(
+                url + "/api/control/dream",
+                data=b'{"dry_run": true}',
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer secret-token-123",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(ok_req, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                payload = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(payload["dry_run"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            t.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -39,7 +39,16 @@ from sam.core.i18n import t
 from sam.core.logging_setup import configure_logging
 from sam.core.state_manager import TaskRecord, TaskStatus
 from sam.memory.dream import run_dream_cycle, undo_dream_run
+from sam.core.scheduler import (
+    ALLOWED_JOB_KINDS,
+    add_scheduled_job,
+    delete_scheduled_job,
+    list_scheduled_jobs,
+    parse_interval,
+    set_job_enabled,
+)
 from sam.memory.ingest import ingest_directory
+from sam.skills.learner import learn_skill_from_task
 from sam.skills.loader import discover_skills, list_skill_resources, load_skill_body
 from sam.tools.workspace import PatchPreview, WorkspaceSandbox, WorkspaceSecurityError
 
@@ -1137,6 +1146,27 @@ def _build_parser() -> argparse.ArgumentParser:
     p_sk = sub.add_parser("skills", help="List or inspect local Agent Skills (SKILL.md)")
     p_sk.add_argument("name", nargs="?", default="", help="Optional skill name to inspect")
 
+    p_learn = sub.add_parser("learn", help="Convert a completed task into a local SKILL.md")
+    p_learn.add_argument("task_id", help="Completed task ID")
+    p_learn.add_argument("--name", default=None, help="Optional skill slug name")
+    p_learn.add_argument("--dir", dest="skills_dir", default="skills", help="Target skills directory")
+    p_learn.add_argument("--overwrite", action="store_true", help="Overwrite existing skill")
+
+    p_sched = sub.add_parser("schedule", help="Manage scheduled workflows and reminders")
+    sched_sub = p_sched.add_subparsers(dest="sched_action")
+    sched_sub.add_parser("list", help="List scheduled jobs")
+    p_s_add = sched_sub.add_parser("add", help="Add a scheduled job or reminder")
+    p_s_add.add_argument("name", help="Job name")
+    p_s_add.add_argument("--kind", choices=ALLOWED_JOB_KINDS, default="reminder", help="Job kind")
+    p_s_add.add_argument("--every", default="1d", help="Interval (e.g. 30m, 6h, 1d, once)")
+    p_s_add.add_argument("--payload", default="", help="Reminder message, goal, or inbox path")
+    p_s_pause = sched_sub.add_parser("pause", help="Pause a job")
+    p_s_pause.add_argument("job_id", help="Job ID")
+    p_s_res = sched_sub.add_parser("resume", help="Resume a paused job")
+    p_s_res.add_argument("job_id", help="Job ID")
+    p_s_del = sched_sub.add_parser("delete", help="Delete a job")
+    p_s_del.add_argument("job_id", help="Job ID")
+
     p_mcp = sub.add_parser("mcp", help="Run SAM as a pure-Python MCP server over stdio")
     p_mcp.add_argument("action", choices=["serve"], help="MCP action (serve)")
 
@@ -1207,6 +1237,51 @@ async def _dispatch(args: argparse.Namespace) -> int:
 
     if args.command == "skills":
         return _render_skills(args.name)
+
+    if args.command == "learn":
+        out = learn_skill_from_task(
+            settings.db_path,
+            args.task_id,
+            name=args.name,
+            skills_dir=args.skills_dir,
+            overwrite=args.overwrite,
+        )
+        console.print(f"[green]Skill saved:[/green] {out}")
+        return 0
+
+    if args.command == "schedule":
+        action = args.sched_action or "list"
+        if action == "add":
+            interval = parse_interval(args.every)
+            job = add_scheduled_job(
+                settings.db_path,
+                name=args.name,
+                kind=args.kind,
+                payload=args.payload,
+                interval_seconds=interval,
+            )
+            console.print(f"[green]Scheduled:[/green] {job.id} ({job.name} • {job.kind})")
+            return 0
+        if action == "pause":
+            ok = set_job_enabled(settings.db_path, args.job_id, False)
+            console.print("[green]Paused.[/green]" if ok else "[yellow]Job not found.[/yellow]")
+            return 0 if ok else 1
+        if action == "resume":
+            ok = set_job_enabled(settings.db_path, args.job_id, True)
+            console.print("[green]Resumed.[/green]" if ok else "[yellow]Job not found.[/yellow]")
+            return 0 if ok else 1
+        if action == "delete":
+            ok = delete_scheduled_job(settings.db_path, args.job_id)
+            console.print("[green]Deleted.[/green]" if ok else "[yellow]Job not found.[/yellow]")
+            return 0 if ok else 1
+        jobs = list_scheduled_jobs(settings.db_path)
+        if not jobs:
+            console.print("[dim]No scheduled jobs yet.[/dim]")
+            return 0
+        for j in jobs:
+            flag = "[green]ON[/green]" if j.enabled else "[dim]OFF[/dim]"
+            console.print(f"{j.id} {flag} [cyan]{j.kind}[/cyan] {escape(j.name)} [dim](every {j.interval_seconds}s)[/dim]")
+        return 0
 
     if args.command == "dream":
         return _handle_dream(settings, dry_run=args.dry_run, undo=args.undo)
