@@ -2,7 +2,7 @@
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Tests](https://github.com/ipulee/sam-agent/actions/workflows/tests.yml/badge.svg)
-![Version](https://img.shields.io/badge/version-1.4.0-cyan)
+![Version](https://img.shields.io/badge/version-1.5.0-cyan)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![RAM: ~25-60MB](https://img.shields.io/badge/RAM-~25--60MB-brightgreen)
 
@@ -111,7 +111,7 @@ Use the numbered quick menu (`1`–`8`, `0`), slash commands (`/tasks`, `/memory
 | :--- | :--- |
 | `python -m sam` | Launch interactive CLI (Termux-friendly menu + `readline`) |
 | `python -m sam run "<goal>" [--yes]` | Run a single goal (`--yes` skips HITL approval gate) |
-| `python -m sam code "<task>" [--dir D] [--mode M]` | Run Build Mode coding loop (`plan` / `safe` / `auto-edit`) |
+| `python -m sam code "<task>" [--dir D] [--mode M] [--resume [ID]]` | Run or resume Build Mode coding loop (`plan` / `safe` / `auto-edit`) |
 | `python -m sam undo [--dir D]` | Roll back the latest Build Mode edit batch |
 | `python -m sam verify [file] [--dir D]` | Run zero-quota `py_compile` / `unittest` check |
 | `python -m sam ask "<question>"` | Fast 1-call answer backed by hybrid ICM memory |

@@ -5,6 +5,19 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-29
+
+### Added
+- **Schema Migration v2 (`sam/core/migrations.py`):** Added `rationale` column on `icm_knowledge`, code-aware FTS5 tokenizer (`unicode61 tokenchars '_.-'`), and `build_sessions` table.
+- **Precision Hybrid Retrieval (`sam/memory/icm_store.py`):** Reciprocal Rank Fusion (`k=60`) combining FTS5 (`topic` weighted 2x over `content`) and vector cosine similarity, soft-archive filtering (`archived_at IS NULL`), and `>3000` vector pre-filter.
+- **Temporal Memory & Rationale (`sam/memory/icm_store.py`, `sam/memory/curator.py`):** Populates `valid_from`/`invalid_at` on `SUPERSEDES` edges, hides expired relations during recall, and stores optional ADR `rationale`.
+- **Resumable Coding Sessions & `/steer` (`sam/agents/coder.py`, `sam/cli/main.py`):** Checkpoints Build Mode steps into `build_sessions`, adds `sam code --resume [session_id]`, and interactive `/steer <session_id|latest> <note>`.
+- **Git-Aware Context & Contract Guard (`sam/tools/git_tools.py`, `sam/agents/coder.py`):** Read-only `shell=False` git status/diff/log context injection and cross-step `outline_file` signature-change warning on patches.
+- **Offline Complexity Router (`sam/core/router.py`):** Zero-token heuristic classifier routing prompts to `code`, `deep`, or `fast`.
+
+### Changed
+- Bumped package version to `1.5.0` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [1.4.0] - 2026-12-29
 
 ### Added
