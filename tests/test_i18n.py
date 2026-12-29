@@ -20,6 +20,8 @@ class TestI18n(unittest.TestCase):
 
         self.assertEqual(t("menu.item.0", "en"), "Exit")
         self.assertEqual(t("menu.item.0", "id"), "Keluar")
+        self.assertEqual(t("help.title", "en"), "commands")
+        self.assertEqual(t("help.title", "id"), "perintah")
         self.assertIn("3", t("msg.recovered", "en", count=3))
         self.assertIn("3", t("msg.recovered", "id", count=3))
 

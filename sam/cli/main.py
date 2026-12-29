@@ -55,6 +55,17 @@ from sam.tools.workspace import PatchPreview, WorkspaceSandbox, WorkspaceSecurit
 console = Console()
 
 HISTORY_PATH = Path("data") / ".sam_history"
+CLI_THEMES: dict[str, dict[str, str]] = {
+    "amber": {"accent": "#d79921", "ok": "#98971a", "warn": "#d65d0e", "err": "#cc241d", "rule": "#665c54"},
+    "sage": {"accent": "#87a987", "ok": "#8ba4b0", "warn": "#c4b28a", "err": "#c4746e", "rule": "#54546d"},
+    "system": {"accent": "bold", "ok": "green", "warn": "yellow", "err": "red", "rule": "dim"},
+}
+
+
+def _theme_palette(theme: str | None) -> dict[str, str]:
+    return CLI_THEMES.get((theme or "amber").strip().lower(), CLI_THEMES["amber"])
+
+
 _STATUS_COLORS = {
     "COMPLETED": "green",
     "RUNNING": "cyan",
@@ -780,33 +791,77 @@ def _print_quick_menu(
     build_mode: str = "safe",
     build_dir: Path | str = Path("workspace"),
     lang: str | None = None,
+    theme: str | None = None,
 ) -> None:
     active_lang = lang or (runtime.settings.lang if runtime is not None else "en")
-    status_strip = ""
+    pal = _theme_palette(theme or (runtime.settings.theme if runtime is not None else "amber"))
+    ac = pal["accent"]
+    rule = "─" * min(45, max(28, console.width - 2))
+
+    console.print(f"\n[bold {ac}]sam {__version__}[/bold {ac}]  [dim]{t('menu.title', active_lang, version=__version__)}[/dim]")
+    console.print(f"[{pal['rule']}]{rule}[/{pal['rule']}]")
     if runtime is not None:
         bq = runtime.rate_limiter.get_quota_status("brain")
         hq = runtime.rate_limiter.get_quota_status("hands")
         mem = runtime.icm_store.get_stats()
-        status_strip = (
-            f"[dim]Brain:[/dim] [cyan]{escape(str(bq['model']))}[/cyan] ({bq['remaining_requests']}/{bq['rpd_limit']} RPD)  •  "
-            f"[dim]Hands:[/dim] [cyan]{escape(str(hq['model']))}[/cyan] ({hq['remaining_requests']} RPD)\n"
-            f"[dim]ICM:[/dim] {mem['entities']} ent / {mem['knowledge_items']} notes  •  "
-            f"[dim]Build:[/dim] [magenta]{build_mode}[/magenta] @ {escape(str(build_dir))}\n\n"
-        )
-    console.print(
-        Panel(
-            f"{status_strip}"
-            f"[bold]{t('menu.header', active_lang)}[/bold]\n"
-            f"  [dim]Agent :[/dim] [cyan]1[/cyan] {t('menu.item.1', active_lang)} • [cyan]2[/cyan] {t('menu.item.2', active_lang)} • [cyan]3[/cyan] {t('menu.item.3', active_lang)} • [cyan]4[/cyan] {t('menu.item.4', active_lang)}\n"
-            f"  [dim]Build :[/dim] [cyan]c[/cyan] {t('menu.item.c', active_lang)} (/code, /mode, /undo, /verify)\n"
-            f"  [dim]Memory:[/dim] [cyan]5[/cyan] {t('menu.item.5', active_lang)} • [cyan]7[/cyan] {t('menu.item.7', active_lang)}\n"
-            f"  [dim]System:[/dim] [cyan]6[/cyan] {t('menu.item.6', active_lang)} • [cyan]8[/cyan] {t('menu.item.8', active_lang)} • [cyan]9[/cyan] {t('menu.item.9', active_lang)} • [cyan]0[/cyan] {t('menu.item.0', active_lang)}\n"
-            f"[dim]{t('menu.footer.build', active_lang)}\n"
-            f"{t('menu.footer.other', active_lang)}[/dim]",
-            title=t("menu.title", active_lang, version=__version__),
-            border_style="cyan",
-        )
-    )
+        console.print(f"[dim]brain [/dim] {escape(str(bq['model']))}  [dim]{bq['remaining_requests']}/{bq['rpd_limit']} rpd[/dim]")
+        console.print(f"[dim]hands [/dim] {escape(str(hq['model']))}  [dim]{hq['remaining_requests']} rpd[/dim]")
+        console.print(f"[dim]memory[/dim] {mem['entities']} entities, {mem['knowledge_items']} notes  [dim]mode: {build_mode} @ {escape(str(build_dir))}[/dim]")
+        console.print(f"[{pal['rule']}]{rule}[/{pal['rule']}]")
+
+    console.print(f"[bold]{t('menu.header', active_lang)}[/bold]")
+    console.print(f"  [dim]Agent :[/dim] [{ac}]1[/{ac}] {t('menu.item.1', active_lang)}  [{ac}]2[/{ac}] {t('menu.item.2', active_lang)}  [{ac}]3[/{ac}] {t('menu.item.3', active_lang)}  [{ac}]4[/{ac}] {t('menu.item.4', active_lang)}")
+    console.print(f"  [dim]Build :[/dim] [{ac}]c[/{ac}] {t('menu.item.c', active_lang)}")
+    console.print(f"  [dim]Memory:[/dim] [{ac}]5[/{ac}] {t('menu.item.5', active_lang)}  [{ac}]7[/{ac}] {t('menu.item.7', active_lang)}")
+    console.print(f"  [dim]System:[/dim] [{ac}]6[/{ac}] {t('menu.item.6', active_lang)}  [{ac}]8[/{ac}] {t('menu.item.8', active_lang)}  [{ac}]9[/{ac}] {t('menu.item.9', active_lang)}  [{ac}]0[/{ac}] {t('menu.item.0', active_lang)}")
+    console.print(f"\n[dim]{t('menu.hint', active_lang)}[/dim]")
+
+
+def _print_help(lang: str = "en", theme: str = "amber") -> None:
+    pal = _theme_palette(theme)
+    ac = pal["accent"]
+    rule = "─" * min(45, max(28, console.width - 2))
+    groups = [
+        ("agent", [
+            ("/run <goal>", "multi-step task"),
+            ("/ask <q>", "quick 1-call answer"),
+            ("/tasks", "list tasks"),
+            ("/resume [id]", "continue paused task"),
+            ("/show <id>", "task details & logs"),
+        ]),
+        ("build", [
+            ("/code <task>", "sandboxed coding loop"),
+            ("/mode [m]", "plan | safe | auto-edit"),
+            ("/steer <id> <t>", "redirect coding session"),
+            ("/undo", "revert last edit batch"),
+            ("/verify [file]", "syntax & unittest check"),
+        ]),
+        ("memory", [
+            ("/memory [q]", "2-hop hybrid search"),
+            ("/ingest [dir]", "ingest files from inbox/"),
+            ("/export [dir]", "export obsidian vault"),
+            ("/backfill", "embed legacy notes"),
+            ("/dream [dry|undo]", "0-llm hygiene cycle"),
+            ("/forget <x|--all>", "delete memory"),
+        ]),
+        ("system", [
+            ("/schedule ...", "list|add|pause|resume|delete"),
+            ("/learn <id>", "task -> local SKILL.md"),
+            ("/skills [name]", "inspect local skills"),
+            ("/theme [name]", "amber | sage | system"),
+            ("/quota", "quota & model health"),
+            ("/web", "local web dashboard"),
+            ("/backup [dir]", "sqlite online backup"),
+            ("/doctor", "environment check"),
+            ("/menu · /exit", "shortcuts · quit"),
+        ]),
+    ]
+    console.print(f"\n[bold {ac}]{t('help.title', lang)}[/bold {ac}]")
+    console.print(f"[{pal['rule']}]{rule}[/{pal['rule']}]")
+    for title, items in groups:
+        console.print(f"[bold]{title}[/bold]")
+        for cmd, desc in items:
+            console.print(f"  [{ac}]{cmd:<18}[/{ac}] [dim]{desc}[/dim]")
 
 
 def _read_line(prompt_text: str) -> str:
@@ -817,17 +872,18 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
     setup_readline()
     build_mode = runtime.settings.build_default_mode
     build_dir = runtime.settings.build_workspace_dir
-    _print_quick_menu(runtime, build_mode=build_mode, build_dir=build_dir)
+    active_theme = runtime.settings.theme
+    lang = runtime.settings.lang
+    _print_quick_menu(runtime, build_mode=build_mode, build_dir=build_dir, theme=active_theme)
     if runtime.recovery_summary["recovered_subtasks"] > 0:
         console.print(
-            f"[yellow]Memulihkan {runtime.recovery_summary['recovered_subtasks']} "
-            f"subtask yang sempat terputus.[/yellow]"
+            f"[dim]{t('msg.recovered', lang, count=runtime.recovery_summary['recovered_subtasks'])}[/dim]"
         )
 
-    lang = runtime.settings.lang
     while True:
+        short_mode = "auto" if build_mode == "auto-edit" else build_mode
         try:
-            raw = _read_line("\nsam> ")
+            raw = _read_line(f"\n{short_mode} > ")
         except (EOFError, KeyboardInterrupt):
             console.print(f"\n[dim]{t('msg.goodbye', lang)}[/dim]")
             return
@@ -837,8 +893,21 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
         if raw in {"0", "/exit", "/quit", "exit", "quit"}:
             console.print(f"[dim]{t('msg.goodbye', lang)}[/dim]")
             return
-        if raw in {"/help", "/menu", "?"}:
-            _print_quick_menu(runtime, build_mode=build_mode, build_dir=build_dir)
+        if raw in {"/help", "?"}:
+            _print_help(lang=lang, theme=active_theme)
+            continue
+        if raw == "/menu":
+            _print_quick_menu(runtime, build_mode=build_mode, build_dir=build_dir, theme=active_theme)
+            continue
+        if raw == "/theme" or raw.startswith("/theme "):
+            arg = raw[len("/theme") :].strip().lower()
+            if not arg:
+                console.print(f"theme: {active_theme} [dim](options: amber, sage, system)[/dim]")
+            elif arg in CLI_THEMES:
+                active_theme = arg
+                console.print(f"theme switched to [{_theme_palette(active_theme)['accent']}]{active_theme}[/{_theme_palette(active_theme)['accent']}]")
+            else:
+                console.print("[dim]unknown theme. choose: amber, sage, system[/dim]")
             continue
 
         try:
@@ -968,6 +1037,67 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
 
             if raw == "/doctor":
                 _render_doctor(runtime.settings)
+                continue
+
+            if raw == "/learn" or raw.startswith("/learn "):
+                parts = shlex.split(raw[len("/learn") :].strip())
+                if not parts:
+                    console.print("[dim]usage: /learn <task_id> [--name slug][/dim]")
+                    continue
+                tid = parts[0]
+                custom_name = parts[2] if len(parts) >= 3 and parts[1] == "--name" else None
+                out = learn_skill_from_task(runtime.settings.db_path, tid, name=custom_name)
+                console.print(f"skill saved: {out}")
+                continue
+
+            if raw == "/schedule" or raw.startswith("/schedule "):
+                parts = shlex.split(raw[len("/schedule") :].strip())
+                action = parts[0].lower() if parts else "list"
+                if action == "list":
+                    jobs = list_scheduled_jobs(runtime.settings.db_path)
+                    if not jobs:
+                        console.print("[dim]no scheduled jobs yet.[/dim]")
+                    else:
+                        for j in jobs:
+                            flag = "on" if j.enabled else "off"
+                            console.print(f"{j.id}  [{flag}]  {j.kind:<8}  {escape(j.name)}  [dim](every {j.interval_seconds}s)[/dim]")
+                elif action == "add" and len(parts) >= 2:
+                    j_name = parts[1]
+                    j_kind = "reminder"
+                    j_every = "1d"
+                    j_payload = ""
+                    idx = 2
+                    while idx < len(parts):
+                        if parts[idx] == "--kind" and idx + 1 < len(parts):
+                            j_kind = parts[idx + 1]
+                            idx += 2
+                        elif parts[idx] == "--every" and idx + 1 < len(parts):
+                            j_every = parts[idx + 1]
+                            idx += 2
+                        elif parts[idx] == "--payload" and idx + 1 < len(parts):
+                            j_payload = parts[idx + 1]
+                            idx += 2
+                        else:
+                            idx += 1
+                    job = add_scheduled_job(
+                        runtime.settings.db_path,
+                        name=j_name,
+                        kind=j_kind,
+                        payload=j_payload,
+                        interval_seconds=parse_interval(j_every),
+                    )
+                    console.print(f"scheduled: {job.id} ({job.name} · {job.kind})")
+                elif action == "pause" and len(parts) >= 2:
+                    ok = set_job_enabled(runtime.settings.db_path, parts[1], False)
+                    console.print("paused." if ok else "job not found.")
+                elif action == "resume" and len(parts) >= 2:
+                    ok = set_job_enabled(runtime.settings.db_path, parts[1], True)
+                    console.print("resumed." if ok else "job not found.")
+                elif action == "delete" and len(parts) >= 2:
+                    ok = delete_scheduled_job(runtime.settings.db_path, parts[1])
+                    console.print("deleted." if ok else "job not found.")
+                else:
+                    console.print("[dim]usage: /schedule [list|add <name> --kind K --every E --payload P|pause <id>|resume <id>|delete <id>][/dim]")
                 continue
 
             if raw == "/dream" or raw.startswith("/dream "):

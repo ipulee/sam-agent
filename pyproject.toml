@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sam-agent"
-version = "1.6.0"
+version = "1.6.1"
 description = "Lightweight autonomous multi-agent orchestrator with SQLite ICM semantic graph memory, built for Gemini/Gemma free tier and Termux."
 readme = "README.md"
 requires-python = ">=3.10"

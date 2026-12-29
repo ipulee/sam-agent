@@ -73,6 +73,7 @@ class Settings:
     termux_notify_enabled: bool = True
     lang: str = "en"
     web_token: str = ""
+    theme: str = "amber"
 
     def get_provider(self, name: str) -> ProviderConfig | None:
         key = name.strip().lower()
@@ -263,4 +264,9 @@ def load_settings(
         termux_notify_enabled=_parse_bool(os.getenv("TERMUX_NOTIFY"), True),
         lang=normalize_lang(os.getenv("SAM_LANG", "en")),
         web_token=os.getenv("SAM_WEB_TOKEN", "").strip(),
+        theme=(
+            os.getenv("SAM_THEME", "amber").strip().lower()
+            if os.getenv("SAM_THEME", "amber").strip().lower() in {"amber", "sage", "system"}
+            else "amber"
+        ),
     )
