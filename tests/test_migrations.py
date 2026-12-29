@@ -31,9 +31,17 @@ class TestSchemaMigrations(unittest.TestCase):
 
         self.assertTrue({"source_trust", "source_kind", "recall_count", "last_recalled_at", "archived_at"}.issubset(ent_cols))
         self.assertTrue({"valid_from", "invalid_at"}.issubset(rel_cols))
-        self.assertTrue({"source_trust", "source_kind", "recall_count", "last_recalled_at", "archived_at", "content_hash"}.issubset(knw_cols))
+        self.assertTrue({"source_trust", "source_kind", "recall_count", "last_recalled_at", "archived_at", "content_hash", "rationale"}.issubset(knw_cols))
         self.assertIn("ingested_files", tables)
         self.assertIn("dream_logs", tables)
+        self.assertIn("build_sessions", tables)
+        with contextlib.closing(get_connection(self.db_path)) as conn:
+            fts_sql = str(
+                conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='icm_knowledge_fts';"
+                ).fetchone()[0]
+            )
+        self.assertIn("tokenchars '_.-'", fts_sql)
 
     def test_upgrades_legacy_v13_db_without_losing_data(self) -> None:
         # Simulate pre-v1.4.0 DB (user_version = 0, no new columns)
@@ -68,6 +76,13 @@ class TestSchemaMigrations(unittest.TestCase):
         self.assertIsNone(ent["archived_at"])
         self.assertEqual(knw["topic"], "WAL")
         self.assertEqual(knw["recall_count"], 0)
+        with contextlib.closing(get_connection(self.db_path)) as conn:
+            fts_hits = conn.execute(
+                "SELECT item_id FROM icm_knowledge_fts WHERE icm_knowledge_fts MATCH '\"WAL\"';"
+            ).fetchall()
+            rat = conn.execute("SELECT rationale FROM icm_knowledge WHERE id='knw_old'").fetchone()[0]
+        self.assertEqual([str(r[0]) for r in fts_hits], ["knw_old"])
+        self.assertEqual(rat, "")
 
 
 if __name__ == "__main__":

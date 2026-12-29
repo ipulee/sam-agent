@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST_SCHEMA_VERSION = 1
+LATEST_SCHEMA_VERSION = 2
 
 TRUST_SCORES: dict[str, float] = {
     "manual": 1.0,
@@ -95,10 +95,66 @@ def _migrate_to_v1(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 1;")
 
 
+def _migrate_to_v2(conn: sqlite3.Connection) -> None:
+    """Add v1.5.0 rationale column, code-aware FTS5 tokenizer, and build_sessions table."""
+    _add_column_if_missing(conn, "icm_knowledge", "rationale", "TEXT NOT NULL DEFAULT ''")
+
+    # Rebuild FTS5 with code-friendly tokenizer keeping '_', '.', '-' inside tokens.
+    conn.execute("DROP TABLE IF EXISTS icm_knowledge_fts;")
+    conn.execute(
+        """
+        CREATE VIRTUAL TABLE icm_knowledge_fts
+        USING fts5(
+            item_id UNINDEXED,
+            topic,
+            content,
+            tokenize="unicode61 tokenchars '_.-'"
+        );
+        """
+    )
+    conn.execute(
+        """
+        INSERT INTO icm_knowledge_fts (item_id, topic, content)
+        SELECT id, topic, content FROM icm_knowledge WHERE archived_at IS NULL;
+        """
+    )
+
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS build_sessions (
+            id TEXT PRIMARY KEY,
+            task TEXT NOT NULL,
+            workspace_dir TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            tier TEXT NOT NULL,
+            status TEXT NOT NULL,
+            step INTEGER NOT NULL DEFAULT 0,
+            max_steps INTEGER NOT NULL DEFAULT 8,
+            history_json TEXT NOT NULL DEFAULT '[]',
+            modified_files_json TEXT NOT NULL DEFAULT '[]',
+            undo_batch_id TEXT,
+            steer_queue_json TEXT NOT NULL DEFAULT '[]',
+            total_tokens INTEGER NOT NULL DEFAULT 0,
+            summary TEXT NOT NULL DEFAULT '',
+            error_message TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_build_sessions_status ON build_sessions (status);"
+    )
+    conn.execute("PRAGMA user_version = 2;")
+
+
 def apply_migrations(conn: sqlite3.Connection) -> int:
     """Apply any pending schema migrations and return the resulting version."""
     current = get_schema_version(conn)
     if current < 1:
         _migrate_to_v1(conn)
         current = 1
+    if current < 2:
+        _migrate_to_v2(conn)
+        current = 2
     return current
