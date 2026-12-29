@@ -491,3 +491,22 @@ class StateManager:
                 (task_id, limit),
             ).fetchall()
         return [_row_to_log(r) for r in rows]
+
+    def delete_task(self, task_id: str) -> bool:
+        """Delete a single task (subtasks and logs cascade automatically)."""
+        target = task_id.strip()
+        if not target:
+            return False
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            with conn:
+                cur = conn.execute("DELETE FROM tasks WHERE id = ?", (target,))
+                return cur.rowcount > 0
+
+    def delete_terminal_tasks(self) -> int:
+        """Delete all COMPLETED, FAILED, and CANCELLED tasks."""
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            with conn:
+                cur = conn.execute(
+                    "DELETE FROM tasks WHERE status IN ('COMPLETED', 'FAILED', 'CANCELLED')"
+                )
+                return cur.rowcount

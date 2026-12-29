@@ -828,6 +828,7 @@ def _print_help(lang: str = "en", theme: str = "amber") -> None:
             ("/tasks", "list tasks"),
             ("/resume [id]", "continue paused task"),
             ("/show <id>", "task details & logs"),
+            ("/delete <id|--done>", "delete task(s)"),
         ]),
         ("build", [
             ("/code <task>", "sandboxed coding loop"),
@@ -1180,6 +1181,24 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                     _render_task(runtime, task)
                 continue
 
+            if raw == "/delete" or raw.startswith("/delete "):
+                arg = raw[len("/delete") :].strip()
+                if arg in {"--done", "done"}:
+                    if not Confirm.ask("Delete all COMPLETED/FAILED/CANCELLED tasks?", default=False):
+                        console.print("[dim]cancelled.[/dim]")
+                        continue
+                    count = runtime.state_manager.delete_terminal_tasks()
+                    console.print(f"deleted {count} task(s).")
+                elif not arg:
+                    console.print("[dim]usage: /delete <task_id> or /delete --done[/dim]")
+                else:
+                    if not Confirm.ask(f"Delete task '{arg}'?", default=False):
+                        console.print("[dim]cancelled.[/dim]")
+                        continue
+                    ok = runtime.state_manager.delete_task(arg)
+                    console.print(f"deleted: {arg}" if ok else f"task not found: {arg}")
+                continue
+
             if raw.startswith("/resume"):
                 parts = shlex.split(raw)
                 targets = (
@@ -1269,6 +1288,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_show = sub.add_parser("show", help="Show a task's details and output")
     p_show.add_argument("task_id", help="Task ID")
+
+    p_del = sub.add_parser("delete", help="Delete one task or clear finished tasks")
+    p_del.add_argument("task_id", nargs="?", default="", help="Task ID to delete")
+    p_del.add_argument("--done", action="store_true", help="Delete all COMPLETED/FAILED/CANCELLED tasks")
+    p_del.add_argument("--yes", action="store_true", help="Skip confirmation prompt")
 
     p_mem = sub.add_parser("memory", help="Inspect ICM semantic memory")
     p_mem.add_argument("query", nargs="*", help="Optional query for 2-hop hybrid traversal")
@@ -1497,6 +1521,23 @@ async def _dispatch(args: argparse.Namespace) -> int:
                     return 1
                 _render_task(runtime, task)
                 return 0
+            if args.command == "delete":
+                if args.done:
+                    if not args.yes and not Confirm.ask("Delete all COMPLETED/FAILED/CANCELLED tasks?", default=False):
+                        console.print("[dim]cancelled.[/dim]")
+                        return 0
+                    count = runtime.state_manager.delete_terminal_tasks()
+                    console.print(f"deleted {count} task(s).")
+                    return 0
+                if not args.task_id:
+                    console.print("[dim]usage: sam delete <task_id> or sam delete --done[/dim]")
+                    return 1
+                if not args.yes and not Confirm.ask(f"Delete task '{args.task_id}'?", default=False):
+                    console.print("[dim]cancelled.[/dim]")
+                    return 0
+                ok = runtime.state_manager.delete_task(args.task_id)
+                console.print(f"deleted: {args.task_id}" if ok else f"task not found: {args.task_id}")
+                return 0 if ok else 1
             if args.command == "memory":
                 await _render_memory(runtime, " ".join(args.query))
                 return 0

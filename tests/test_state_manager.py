@@ -151,6 +151,25 @@ class TestStateManager(unittest.TestCase):
             },
         )
 
+    def test_delete_task_cascades_and_delete_terminal_keeps_resumable(self) -> None:
+        t_open = self.state.create_task("Keep me", status=TaskStatus.WAITING_QUOTA)
+        t_done = self.state.create_task("Done task", status=TaskStatus.COMPLETED)
+        t_fail = self.state.create_task("Fail task", status=TaskStatus.FAILED)
+        self.state.add_subtasks(
+            t_done.id,
+            [{"seq": 1, "title": "S1", "worker_type": "writer", "instruction": "x"}],
+        )
+
+        self.assertTrue(self.state.delete_task(t_done.id))
+        self.assertFalse(self.state.delete_task(t_done.id))
+        self.assertIsNone(self.state.get_task(t_done.id))
+        self.assertEqual(self.state.list_subtasks(t_done.id), [])
+
+        removed = self.state.delete_terminal_tasks()
+        self.assertEqual(removed, 1)
+        self.assertIsNone(self.state.get_task(t_fail.id))
+        self.assertIsNotNone(self.state.get_task(t_open.id))
+
 
 if __name__ == "__main__":
     unittest.main()
