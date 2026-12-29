@@ -41,6 +41,7 @@ Output STRICT JSON matching this schema (no markdown commentary):
     {
       "topic": "Short topic label",
       "content": "Concise reusable factual takeaway",
+      "rationale": "Optional short reason/ADR why this decision was made",
       "source_urls": [],
       "confidence": 0.85
     }
@@ -201,6 +202,7 @@ class MemoryCurator:
                 source_urls=[str(u) for u in item_urls if u],
                 confidence=conf,
                 source_task_id=task_id,
+                rationale=str(raw.get("rationale") or ""),
             )
             knowledge_added += 1
             if self._embedder is not None:

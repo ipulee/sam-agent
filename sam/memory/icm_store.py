@@ -96,6 +96,7 @@ class KnowledgeRecord:
     source_task_id: str | None
     created_at: float
     updated_at: float
+    rationale: str = ""
 
 
 @dataclass(frozen=True)
@@ -150,7 +151,8 @@ class MemorySubgraph:
                     if item.source_urls
                     else ""
                 )
-                lines.append(f"- {item.topic}: {item.content}{urls}")
+                why = f" [why: {item.rationale}]" if item.rationale else ""
+                lines.append(f"- {item.topic}: {item.content}{why}{urls}")
 
         rendered = "\n".join(lines)
         if len(rendered) > max_chars:
@@ -237,6 +239,7 @@ def _row_to_knowledge(row: sqlite3.Row) -> KnowledgeRecord:
             urls = []
     except json.JSONDecodeError:
         urls = []
+    rationale = str(row["rationale"] or "") if "rationale" in row.keys() else ""
     return KnowledgeRecord(
         id=str(row["id"]),
         topic=str(row["topic"]),
@@ -246,6 +249,7 @@ def _row_to_knowledge(row: sqlite3.Row) -> KnowledgeRecord:
         source_task_id=row["source_task_id"],
         created_at=float(row["created_at"]),
         updated_at=float(row["updated_at"]),
+        rationale=rationale,
     )
 
 
@@ -380,10 +384,10 @@ class ICMStore:
                         """
                         INSERT INTO icm_relations (
                             id, source_id, target_id, relation_type, evidence,
-                            confidence, source_task_id, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            confidence, source_task_id, created_at, updated_at, valid_from
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (rel_id, source_id, target_id, rel, clean_evidence, conf, source_task_id, now, now),
+                        (rel_id, source_id, target_id, rel, clean_evidence, conf, source_task_id, now, now, now),
                     )
                 else:
                     rel_id = str(existing["id"])
@@ -396,10 +400,22 @@ class ICMStore:
                         SET evidence = ?,
                             confidence = ?,
                             source_task_id = COALESCE(?, source_task_id),
-                            updated_at = ?
+                            updated_at = ?,
+                            valid_from = COALESCE(valid_from, ?),
+                            invalid_at = NULL
                         WHERE id = ?
                         """,
-                        (merged_ev, merged_conf, source_task_id, now, rel_id),
+                        (merged_ev, merged_conf, source_task_id, now, now, rel_id),
+                    )
+                if rel == "SUPERSEDES":
+                    conn.execute(
+                        """
+                        UPDATE icm_relations
+                        SET invalid_at = ?
+                        WHERE source_id = ? AND target_id = ?
+                          AND relation_type = 'SUPERSEDES' AND invalid_at IS NULL
+                        """,
+                        (now, target_id, source_id),
                     )
                 row = conn.execute(
                     "SELECT * FROM icm_relations WHERE id = ?",
@@ -407,6 +423,35 @@ class ICMStore:
                 ).fetchone()
         assert row is not None
         return _row_to_relation(row)
+
+    def invalidate_relation(
+        self,
+        source_id: str,
+        target_id: str,
+        relation_type: str | None = None,
+    ) -> int:
+        """Mark active relation(s) between two entities as temporally expired (invalid_at)."""
+        now = time.time()
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            with conn:
+                if relation_type:
+                    rel = normalize_relation_type(relation_type)
+                    cur = conn.execute(
+                        """
+                        UPDATE icm_relations SET invalid_at = ?
+                        WHERE source_id = ? AND target_id = ? AND relation_type = ? AND invalid_at IS NULL
+                        """,
+                        (now, source_id, target_id, rel),
+                    )
+                else:
+                    cur = conn.execute(
+                        """
+                        UPDATE icm_relations SET invalid_at = ?
+                        WHERE source_id = ? AND target_id = ? AND invalid_at IS NULL
+                        """,
+                        (now, source_id, target_id),
+                    )
+                return cur.rowcount
 
     def add_knowledge(
         self,
@@ -416,10 +461,12 @@ class ICMStore:
         source_urls: list[str] | None = None,
         confidence: float = 0.8,
         source_task_id: str | None = None,
+        rationale: str = "",
     ) -> KnowledgeRecord:
         """Persist a knowledge item and index it in SQLite FTS5."""
         clean_topic = topic.strip()
         clean_content = scrub_secrets(content.strip())
+        clean_rationale = scrub_secrets(rationale.strip())
         if not clean_topic or not clean_content:
             raise ValueError("Knowledge topic and content must not be empty.")
         urls = [u.strip() for u in (source_urls or []) if u and u.strip()]
@@ -433,10 +480,10 @@ class ICMStore:
                     """
                     INSERT INTO icm_knowledge (
                         id, topic, content, source_urls, confidence,
-                        source_task_id, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        source_task_id, created_at, updated_at, rationale
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (item_id, clean_topic, clean_content, json.dumps(urls), conf, source_task_id, now, now),
+                    (item_id, clean_topic, clean_content, json.dumps(urls), conf, source_task_id, now, now, clean_rationale),
                 )
                 conn.execute(
                     """
@@ -557,7 +604,7 @@ class ICMStore:
                     FROM icm_relations r
                     JOIN icm_entities s ON s.id = r.source_id
                     JOIN icm_entities t ON t.id = r.target_id
-                    WHERE r.source_id = ? OR r.target_id = ?
+                    WHERE (r.source_id = ? OR r.target_id = ?) AND r.invalid_at IS NULL
                     ORDER BY r.confidence DESC, r.updated_at DESC
                     LIMIT ?
                     """,
