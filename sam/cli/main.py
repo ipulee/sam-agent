@@ -49,6 +49,7 @@ from sam.core.profiles import (
     use_profile,
 )
 from sam.core.router import route_goal_offline
+from sam.core.sync import generate_morning_brief, sync_pull, sync_push
 from sam.core.tracer import summarize_traces
 from sam.tools.plugins import discover_plugins
 from sam.core.i18n import t
@@ -901,6 +902,7 @@ def _print_help(lang: str = "en", theme: str = "amber") -> None:
             ("/quota", "quota & model health"),
             ("/web", "local web dashboard"),
             ("/backup [dir]", "sqlite online backup"),
+            ("/brief", "morning brief summary"),
             ("/trace", "latency & token summary"),
             ("/eval", "run offline eval checks"),
             ("/doctor", "environment check"),
@@ -1108,6 +1110,10 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
 
             if raw == "/doctor":
                 _render_doctor(runtime.settings)
+                continue
+
+            if raw == "/brief":
+                console.print(generate_morning_brief(runtime.settings.db_path))
                 continue
 
             if raw == "/trace":
@@ -1490,6 +1496,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_eval = sub.add_parser("eval", help="Run offline logic regression evals (or --live-smoke)")
     p_eval.add_argument("--live-smoke", action="store_true", help="Also run 1 tiny live JSON call")
 
+    sub.add_parser("brief", help="Show concise Morning Brief of recent tasks and ICM stats")
+
+    p_sync = sub.add_parser("sync", help="Push or pull portable .sam-bundle with a remote SAM hub")
+    sync_sub = p_sync.add_subparsers(dest="sync_action")
+    for act_name in ("push", "pull"):
+        ps = sync_sub.add_parser(act_name, help=f"{act_name.capitalize()} bundle with remote hub")
+        ps.add_argument("hub_url", help="Remote SAM Web Control URL (e.g. http://vps:8765)")
+        ps.add_argument("--token", default="", help="Bearer token (defaults to SAM_WEB_TOKEN)")
+
     p_tr = sub.add_parser("trace", help="Show local LLM latency, token, and cache trace summary")
     p_tr.add_argument("--limit", type=int, default=500, help="Max recent trace rows to aggregate")
 
@@ -1668,6 +1683,21 @@ async def _dispatch(args: argparse.Namespace) -> int:
 
     if args.command == "doctor":
         return _render_doctor(settings, show_mcp_config=args.mcp_config)
+
+    if args.command == "brief":
+        console.print(generate_morning_brief(settings.db_path))
+        return 0
+
+    if args.command == "sync":
+        tok = args.token or settings.web_token
+        if args.sync_action == "pull":
+            res = await sync_pull(args.hub_url, token=tok, target_db_path=settings.db_path)
+            console.print(f"synced pull -> {res['db_path']} ({res['skills_extracted']} skill files)")
+            console.print(generate_morning_brief(settings.db_path))
+            return 0
+        res = await sync_push(settings.db_path, args.hub_url, token=tok)
+        console.print(f"synced push -> {res}")
+        return 0
 
     if args.command == "trace":
         st = summarize_traces(settings.db_path, limit=args.limit)

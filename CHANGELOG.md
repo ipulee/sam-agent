@@ -5,6 +5,17 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-30
+
+### Added
+- **Termux <-> VPS Hub-Spoke Sync (`sam/core/sync.py`, `sam sync`, `sam brief`):** Token-authenticated bundle push/pull over HTTP (`GET /api/sync/bundle`, `POST /api/control/sync`) plus a zero-LLM Morning Brief summary.
+- **Memory-to-Skill Distillation (`sam/skills/distiller.py`):** Automatically proposes draft `SKILL.md` files from repeated episodic patterns (`hit_count >= 3`) during daily daemon maintenance without auto-activating untrusted skills.
+- **Adaptive Strategy Selection (`ManagerAgent.recommend_strategy`):** Chooses `fast`, `parallel_dag`, or `sequential` execution based on live remaining quota and prompt complexity.
+- **Telemetry Endpoint (`GET /api/traces`):** Exposes local trace summary metrics on the Web Dashboard.
+
+### Changed
+- Bumped package version to `2.0.0` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [1.9.0] - 2026-12-30
 
 ### Added

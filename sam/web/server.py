@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hmac
 import json
+import tempfile
 import time
 from datetime import datetime
 from http import HTTPStatus
@@ -15,10 +16,12 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from sam.config import Settings
 from sam.core.backup import backup_database
+from sam.core.bundle import export_bundle, import_bundle
 from sam.core.db import get_connection, init_db
 from sam.core.scheduler import add_scheduled_job, list_scheduled_jobs, parse_interval
 from sam.core.state_manager import StateManager
 from sam.core.time_utils import resolve_tz
+from sam.core.tracer import summarize_traces
 from sam.memory.dream import run_dream_cycle
 from sam.memory.icm_store import ICMStore
 
@@ -309,6 +312,25 @@ def _make_handler(settings: Settings) -> type[BaseHTTPRequestHandler]:
                 self._send_json(_collect_quota(settings))
                 return
 
+            if path == "/api/traces":
+                self._send_json(summarize_traces(settings.db_path))
+                return
+
+            if path == "/api/sync/bundle":
+                ok, code, reason = self._is_authorized_control()
+                if not ok:
+                    self._send_json({"error": reason}, code)
+                    return
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    b_path = export_bundle(settings.db_path, Path(tmpdir) / "sync.sam-bundle")
+                    raw = b_path.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
             if path == "/api/schedule":
                 jobs = [
                     {
@@ -389,6 +411,22 @@ def _make_handler(settings: Settings) -> type[BaseHTTPRequestHandler]:
                 dest = str(body.get("dest_dir") or "backups")
                 snap = backup_database(settings.db_path, dest)
                 self._send_json({"backup_path": str(snap)})
+                return
+
+            if path == "/api/control/sync":
+                try:
+                    length = int(self.headers.get("Content-Length") or "0")
+                except ValueError:
+                    length = 0
+                if length <= 0 or length > 20_000_000:
+                    self._send_json({"error": "Invalid bundle payload size."}, HTTPStatus.BAD_REQUEST)
+                    return
+                raw_bytes = self.rfile.read(length)
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    tmp_b = Path(tmpdir) / "incoming.sam-bundle"
+                    tmp_b.write_bytes(raw_bytes)
+                    res = import_bundle(tmp_b, target_db_path=settings.db_path, overwrite_db=True)
+                self._send_json({"status": "imported", **res})
                 return
 
             if path == "/api/control/schedule":
