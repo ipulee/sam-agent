@@ -168,6 +168,7 @@ flowchart TD
 | `python -m sam learn <task_id> [--name slug]` | Turn a completed task into a local `SKILL.md` |
 | `python -m sam skills [name]` | List or inspect local Agent Skills (`SKILL.md`) |
 | `python -m sam mcp serve` | Run pure-Python MCP `stdio` memory server |
+| `python -m sam synos status\|query\|scan` | Optional Zero-Bash sandbox bridge to `syn-os` (`SYNOS_PATH`) |
 | `python -m sam eval [--live-smoke]` | Run offline logic evals (+ optional 1-call live check) |
 | `python -m sam trace [--limit N]` | View local LLM latency, token, and cache hit summary |
 | `python -m sam sync push\|pull <url>` | Sync `.sam-bundle` with a remote SAM hub (`SAM_WEB_TOKEN`) |
@@ -198,6 +199,20 @@ python -m sam doctor --mcp-config
 ```
 
 Paste the JSON output into your MCP client's `mcpServers` config to expose `icm_search`, `icm_remember`, `icm_list_entities`, `icm_stats`, and `icm_forget` with automatic secret redaction.
+
+---
+
+## Optional: Zero-Bash `syn-os` Sandbox Bridge
+
+SAM can delegate untrusted code inspection to a [syn-os](https://github.com/ipulee/syn-os) checkout running as a pure-Python MCP server — no raw bash, no host writes:
+
+```bash
+python -m sam synos status                  # check syn-os availability & core tools
+python -m sam synos query ./my-project      # import a folder into SynFS + AST MEM_QUERY
+python -m sam synos scan "untrusted text"   # sanitize + injection/secret-leak scan
+```
+
+Point `SYNOS_PATH` (or pass `--path`) at your `syn-os` repository. Use `--profile all` to expose the full tool set instead of the default `core` profile.
 
 ---
 

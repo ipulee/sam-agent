@@ -56,11 +56,23 @@ def build_synos_command(
     ]
 
 
-def unwrap_synos_payload(raw_text: str) -> dict[str, Any]:
+def unwrap_synos_payload(raw_text: str, *, truncated: bool = False) -> dict[str, Any]:
     """Extract the structured JSON dict from MCP Output Sieve XML tags."""
     match = _UNTRUSTED_BLOCK_RE.search(raw_text)
     inner = match.group(1) if match else raw_text.strip()
-    parsed = json.loads(inner)
+    try:
+        parsed = json.loads(inner)
+    except json.JSONDecodeError as exc:
+        if truncated or "[output truncated]" in raw_text:
+            return {
+                "ok": False,
+                "truncated": True,
+                "error": {
+                    "code": "OUTPUT_TRUNCATED",
+                    "message": "syn-os response was truncated by MCP Output Sieve.",
+                },
+            }
+        raise ValueError(f"Invalid JSON payload from syn-os: {exc.msg}") from exc
     if not isinstance(parsed, dict):
         raise ValueError("Expected JSON object payload from syn-os.")
     return parsed
@@ -106,7 +118,7 @@ class SynOSBridge:
     ) -> dict[str, Any]:
         """Invoke a syn-os syscall and return its decoded JSON response dict."""
         result = await self._client.call_tool(name, arguments or {})
-        return unwrap_synos_payload(result.text)
+        return unwrap_synos_payload(result.text, truncated=result.truncated)
 
     async def import_project(self, root_dir: str | Path) -> dict[str, Any]:
         """Safely import allowed text files from a project folder into SynFS."""

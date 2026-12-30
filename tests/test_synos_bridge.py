@@ -41,6 +41,18 @@ class TestSynOSBridgeHelpers(unittest.TestCase):
         self.assertTrue(parsed["ok"])
         self.assertEqual(parsed["data"]["files"], ["/a.py"])
 
+    def test_unwrap_synos_payload_handles_truncated_json(self) -> None:
+        cut = (
+            '<untrusted_data source="mcp:BRIDGE_IMPORT">\n'
+            '{"ok": true, "data": {"imported": ["/a.py", "/b\n'
+            "[output truncated]\n"
+            "</untrusted_data>"
+        )
+        parsed = unwrap_synos_payload(cut, truncated=True)
+        self.assertFalse(parsed["ok"])
+        self.assertTrue(parsed["truncated"])
+        self.assertEqual(parsed["error"]["code"], "OUTPUT_TRUNCATED")
+
     def test_resolve_synos_path_raises_when_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             # Neutralize the SYNOS_PATH env var and the ~/syn-os fallback so the

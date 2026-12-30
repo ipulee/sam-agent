@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import tempfile
 import threading
 import unittest
@@ -18,6 +19,21 @@ from sam.core.db import get_connection
 from sam.core.state_manager import StateManager, SubtaskStatus, TaskStatus
 from sam.memory.icm_store import ICMStore
 from sam.web.server import create_dashboard_server
+
+
+def _loopback_sockets_available() -> bool:
+    """Return False when this device blocks loopback TCP (e.g. Termux/Android)."""
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", 0))
+        probe.listen(1)
+        client = socket.create_connection(probe.getsockname(), timeout=2)
+        client.close()
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
 
 
 def _make_settings(db_path: Path) -> Settings:
@@ -39,6 +55,8 @@ def _make_settings(db_path: Path) -> Settings:
 
 class TestWebDashboard(unittest.TestCase):
     def setUp(self) -> None:
+        if not _loopback_sockets_available():
+            self.skipTest("loopback TCP sockets unavailable on this device")
         self._tmpdir = tempfile.TemporaryDirectory()
         self.db_path = Path(self._tmpdir.name) / "web.db"
         self.settings = _make_settings(self.db_path)
