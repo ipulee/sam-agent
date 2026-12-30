@@ -1478,6 +1478,25 @@ def _build_parser() -> argparse.ArgumentParser:
     p_mcp = sub.add_parser("mcp", help="Run SAM as a pure-Python MCP server over stdio")
     p_mcp.add_argument("action", choices=["serve"], help="MCP action (serve)")
 
+    p_syn = sub.add_parser(
+        "synos",
+        help="Optional Zero-Bash sandbox bridge to syn-os (core profile)",
+    )
+    syn_sub = p_syn.add_subparsers(dest="synos_action", required=True)
+    p_syn_st = syn_sub.add_parser("status", help="Check syn-os availability and core tools")
+    p_syn_st.add_argument("--profile", choices=["core", "all"], default="core")
+    p_syn_st.add_argument("--path", default=None, help="Optional path to syn-os repo")
+
+    p_syn_q = syn_sub.add_parser("query", help="Safely import a folder and run AST MEM_QUERY")
+    p_syn_q.add_argument("dir", help="Project folder to import into SynFS")
+    p_syn_q.add_argument("--type", choices=["any", "class", "function"], default="any")
+    p_syn_q.add_argument("--name", default=None, help="Optional exact symbol name")
+    p_syn_q.add_argument("--path", default=None, help="Optional path to syn-os repo")
+
+    p_syn_sc = syn_sub.add_parser("scan", help="Scan untrusted text for injection/key leaks")
+    p_syn_sc.add_argument("text", help="Text to sanitize and scan")
+    p_syn_sc.add_argument("--path", default=None, help="Optional path to syn-os repo")
+
     p_prof = sub.add_parser("profile", help="Manage isolated workspace profiles")
     prof_sub = p_prof.add_subparsers(dest="prof_action")
     prof_sub.add_parser("list", help="List workspace profiles")
@@ -1680,6 +1699,59 @@ async def _dispatch(args: argparse.Namespace) -> int:
         from sam.mcp.server import serve_mcp_stdio
 
         return serve_mcp_stdio(settings)
+
+    if args.command == "synos":
+        import json as _json
+
+        from sam.mcp.synos import SynOSBridge
+
+        raw_profile = getattr(args, "profile", None)
+        profile = raw_profile if raw_profile in {"core", "all"} else "core"
+        synos_path = getattr(args, "path", None)
+        try:
+            async with SynOSBridge(synos_path=synos_path, profile=profile) as bridge:
+                if args.synos_action == "status":
+                    tools = await bridge.list_tools()
+                    console.print(
+                        _json.dumps(
+                            {
+                                "connected": True,
+                                "synos_path": str(bridge.synos_path),
+                                "profile": bridge.profile,
+                                "tool_count": len(tools),
+                                "tools": [t.name for t in tools],
+                            },
+                            indent=2,
+                        )
+                    )
+                    return 0
+
+                if args.synos_action == "query":
+                    imp = await bridge.import_project(args.dir)
+                    res = await bridge.mem_query(symbol_type=args.type, name=args.name)
+                    console.print(
+                        _json.dumps(
+                            {
+                                "imported_count": imp.get("data", {}).get("imported_count", 0),
+                                "skipped_count": imp.get("data", {}).get("skipped_count", 0),
+                                "query": res,
+                            },
+                            indent=2,
+                        )
+                    )
+                    return 0 if res.get("ok") else 1
+
+                if args.synos_action == "scan":
+                    san = await bridge.guard_sanitize(args.text)
+                    scan = await bridge.guard_scan(args.text)
+                    console.print(
+                        _json.dumps({"sanitize": san, "scan": scan}, indent=2)
+                    )
+                    return 0 if scan.get("data", {}).get("safe", False) else 1
+        except FileNotFoundError as exc:
+            console.print(f"[red]syn-os not available:[/red] {exc}")
+            return 1
+        return 1
 
     if args.command == "doctor":
         return _render_doctor(settings, show_mcp_config=args.mcp_config)
