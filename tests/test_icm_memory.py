@@ -92,6 +92,9 @@ class TestICMMemory(unittest.IsolatedAsyncioTestCase):
         self.assertIn("[SAM] --(USES)--> [SQLite]", rendered)
         self.assertIn("[SQLite] --(SUPPORTS)--> [WAL Mode]", rendered)
         self.assertIn("https://example.org/quota", rendered)
+        with contextlib.closing(get_connection(self.db_path)) as conn:
+            rc = int(conn.execute("SELECT recall_count FROM icm_entities WHERE id = ?", (sam.id,)).fetchone()[0])
+        self.assertGreaterEqual(rc, 1)
 
     async def test_memory_curator_extracts_and_skips_self_loops(self) -> None:
         curated_json = json.dumps(

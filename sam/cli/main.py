@@ -859,6 +859,7 @@ def _print_help(lang: str = "en", theme: str = "amber") -> None:
         ("agent", [
             ("/run <goal>", "multi-step task"),
             ("/ask <q>", "quick 1-call answer"),
+            ("/clear", "clear chat working memory"),
             ("/tasks", "list tasks"),
             ("/resume [id]", "continue paused task"),
             ("/show <id>", "task details & logs"),
@@ -913,6 +914,7 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
     build_dir = runtime.settings.build_workspace_dir
     active_theme = runtime.settings.theme
     lang = runtime.settings.lang
+    chat_history: list[tuple[str, str]] = []
     _print_quick_menu(runtime, build_mode=build_mode, build_dir=build_dir, theme=active_theme)
     if runtime.recovery_summary["recovered_subtasks"] > 0:
         console.print(
@@ -934,6 +936,10 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
             return
         if raw in {"/help", "?"}:
             _print_help(lang=lang, theme=active_theme)
+            continue
+        if raw == "/clear":
+            chat_history.clear()
+            console.print("[dim]chat working memory cleared.[/dim]")
             continue
         if raw == "/menu":
             _print_quick_menu(runtime, build_mode=build_mode, build_dir=build_dir, theme=active_theme)
@@ -1191,9 +1197,10 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                     with console.status("[cyan]thinking...[/cyan]") as st:
                         _ACTIVE_STATUS.append(st)
                         try:
-                            ans = await answer_fast(runtime, q)
+                            ans = await answer_fast(runtime, q, chat_history=chat_history)
                         finally:
                             _ACTIVE_STATUS.pop()
+                chat_history = (chat_history + [(q, ans.text[:350])])[-6:]
                 badge = "icm+model" if ans.memory_used else "model"
                 console.print(
                     Panel(Markdown(ans.text), title=f"{badge} · {ans.model}", border_style="green")
@@ -1338,9 +1345,10 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                         with console.status("[cyan]thinking...[/cyan]") as st:
                             _ACTIVE_STATUS.append(st)
                             try:
-                                ans = await answer_fast(runtime, raw)
+                                ans = await answer_fast(runtime, raw, chat_history=chat_history)
                             finally:
                                 _ACTIVE_STATUS.pop()
+                    chat_history = (chat_history + [(raw, ans.text[:350])])[-6:]
                     badge = "icm+model" if ans.memory_used else "model"
                     console.print(
                         Panel(Markdown(ans.text), title=f"{badge} · {ans.model}", border_style="green")

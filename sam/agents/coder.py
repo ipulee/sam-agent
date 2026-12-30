@@ -16,6 +16,7 @@ from sam.agents.json_utils import extract_json_object
 from sam.core.db import get_connection, init_db
 from sam.core.notify import send_termux_notification
 from sam.core.rate_limiter import QuotaExhaustedError, RateLimitManager, estimate_tokens
+from sam.memory.episodic import format_lessons_for_prompt
 from sam.memory.icm_store import ICMStore
 from sam.skills.loader import discover_skills, format_active_skills
 from sam.tools.git_tools import get_git_context
@@ -300,6 +301,9 @@ class CoderAgent:
             mem_txt = mem.format_for_prompt(max_chars=1200)
             if mem_txt:
                 parts.append(f"Relevant ICM Memory:\n{mem_txt}")
+            lessons_txt = format_lessons_for_prompt(self._icm._db_path, task, limit=3, max_chars=600)
+            if lessons_txt:
+                parts.append(lessons_txt)
 
         skill_ctx = format_active_skills(discover_skills(), task, max_total_chars=1800)
         if skill_ctx:

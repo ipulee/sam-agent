@@ -660,11 +660,32 @@ class ICMStore:
                         visited_depth[neighbor_id] = depth + 1
                         queue.append((neighbor_id, depth + 1))
 
+        out_entities = list(entities_by_id.values())[:max_entities]
+        self._bump_recall_counts([e.id for e in out_entities], [k.id for k in knowledge])
         return MemorySubgraph(
-            entities=list(entities_by_id.values())[:max_entities],
+            entities=out_entities,
             triples=triples,
             knowledge=knowledge,
         )
+
+    def _bump_recall_counts(self, entity_ids: list[str], knowledge_ids: list[str]) -> None:
+        if not entity_ids and not knowledge_ids:
+            return
+        now = time.time()
+        with contextlib.closing(get_connection(self._db_path)) as conn:
+            with conn:
+                if entity_ids:
+                    ph = ",".join("?" for _ in entity_ids)
+                    conn.execute(
+                        f"UPDATE icm_entities SET recall_count = recall_count + 1, last_recalled_at = ? WHERE id IN ({ph})",
+                        (now, *entity_ids),
+                    )
+                if knowledge_ids:
+                    ph = ",".join("?" for _ in knowledge_ids)
+                    conn.execute(
+                        f"UPDATE icm_knowledge SET recall_count = recall_count + 1, last_recalled_at = ? WHERE id IN ({ph})",
+                        (now, *knowledge_ids),
+                    )
 
     def save_embedding(
         self,

@@ -24,8 +24,13 @@ class FastAnswer:
     cached: bool
 
 
-async def answer_fast(runtime: SAMRuntime, question: str) -> FastAnswer:
-    """Answer a question in a single hands-tier call backed by hybrid ICM recall."""
+async def answer_fast(
+    runtime: SAMRuntime,
+    question: str,
+    *,
+    chat_history: list[tuple[str, str]] | None = None,
+) -> FastAnswer:
+    """Answer a question in a single hands-tier call backed by hybrid ICM + short-term chat."""
     cleaned = question.strip()
     if not cleaned:
         raise ValueError("Question must not be empty.")
@@ -48,7 +53,13 @@ async def answer_fast(runtime: SAMRuntime, question: str) -> FastAnswer:
     )
     skill_ctx = format_active_skills(discover_skills(), cleaned, max_total_chars=2400)
     skill_block = f"{skill_ctx}\n\n" if skill_ctx else ""
-    prompt = f"{memory_block}{skill_block}User Question:\n{cleaned}"
+    history_block = ""
+    if chat_history:
+        recent = chat_history[-4:]
+        turns = [f"User: {u}\nAssistant: {a}" for u, a in recent]
+        joined = "\n".join(turns)[-1200:]
+        history_block = f"Recent Conversation:\n{joined}\n\n"
+    prompt = f"{memory_block}{skill_block}{history_block}User Question:\n{cleaned}"
     response = await runtime.rate_limiter.generate(
         prompt=prompt,
         tier="hands",

@@ -20,6 +20,7 @@ from sam.core.state_manager import (
     TaskStatus,
 )
 from sam.memory.curator import MemoryCurator
+from sam.memory.episodic import format_lessons_for_prompt, record_lesson
 from sam.agents.critic import CriticAgent
 from sam.tools.search import SearchProvider
 
@@ -102,7 +103,11 @@ class Orchestrator:
             result = self._memory_context_provider(goal)
             if inspect.isawaitable(result):
                 result = await result
-            return str(result or "")
+            base = str(result or "")
+            lessons = format_lessons_for_prompt(self._state._db_path, goal, limit=3)
+            if lessons:
+                return f"{base}\n\n{lessons}".strip()
+            return base
         except Exception as exc:
             logger.warning("memory_context_provider failed: %s", exc)
             return ""
@@ -321,6 +326,15 @@ class Orchestrator:
                     TaskStatus.FAILED,
                     error_message=f"Subtask {f_sub.seq} failed: {f_err}",
                 )
+                with contextlib.suppress(Exception):
+                    record_lesson(
+                        self._state._db_path,
+                        source_type="task",
+                        source_id=task.id,
+                        pattern=f"{f_sub.worker_type}: {f_sub.title}",
+                        lesson=f_err[:240],
+                        outcome="FAILURE",
+                    )
                 self._emit(f"[{task.id}] Step {f_sub.seq} failed: {f_err}")
                 return self._require_task(task.id)
 
@@ -385,6 +399,16 @@ class Orchestrator:
                         f"score={critique.score:.2f}; issues={critique.issues}",
                         level="WARN",
                     )
+                    if critique.issues:
+                        with contextlib.suppress(Exception):
+                            record_lesson(
+                                self._state._db_path,
+                                source_type="critic",
+                                source_id=task.id,
+                                pattern=task.goal[:120],
+                                lesson="; ".join(critique.issues[:2]),
+                                outcome="REVISED",
+                            )
                     self._emit(
                         f"[{task.id}] Critic revised draft (score={critique.score:.2f}, "
                         f"{len(critique.issues)} issue(s) fixed)."

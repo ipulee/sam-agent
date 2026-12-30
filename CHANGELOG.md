@@ -5,6 +5,17 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-30
+
+### Added
+- **Contrastive Episodic Memory (`sam/memory/episodic.py`, `PRAGMA user_version = 5`):** Automatically records compact failure/revision lessons from `Orchestrator` and `CriticAgent`, injecting relevant past lessons into `Orchestrator` and `CoderAgent` prompts.
+- **Multi-Turn Working Memory (`sam/agents/fast_mode.py`, `/clear`):** Interactive Fast Mode now retains the last 4–6 conversation turns (bounded for low-TPM models) with `/clear` to reset context.
+- **Active Recall Tracking (`sam/memory/icm_store.py`):** Updates `recall_count` and `last_recalled_at` on retrieved entities and knowledge notes.
+- **Read-Only Data Inspector (`sam/tools/data_inspector.py`):** Pure-Python `PRAGMA query_only = ON` SQLite and CSV inspector with secret scrubbing and `<untrusted_data>` wrapping.
+
+### Changed
+- Bumped package version to `1.8.0` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [1.7.1] - 2026-12-30
 
 ### Fixed
