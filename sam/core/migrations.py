@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST_SCHEMA_VERSION = 4
+LATEST_SCHEMA_VERSION = 5
 
 TRUST_SCORES: dict[str, float] = {
     "manual": 1.0,
@@ -197,6 +197,29 @@ def _migrate_to_v4(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 4;")
 
 
+def _migrate_to_v5(conn: sqlite3.Connection) -> None:
+    """Add v1.8.0 episodic_lessons table for contrastive failure/fix reflection."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS episodic_lessons (
+            id TEXT PRIMARY KEY,
+            source_type TEXT NOT NULL,
+            source_id TEXT,
+            pattern TEXT NOT NULL,
+            lesson TEXT NOT NULL,
+            outcome TEXT NOT NULL DEFAULT 'FAILURE',
+            hit_count INTEGER NOT NULL DEFAULT 1,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_episodic_lessons_updated ON episodic_lessons (updated_at);"
+    )
+    conn.execute("PRAGMA user_version = 5;")
+
+
 def apply_migrations(conn: sqlite3.Connection) -> int:
     """Apply any pending schema migrations and return the resulting version."""
     current = get_schema_version(conn)
@@ -212,4 +235,7 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
     if current < 4:
         _migrate_to_v4(conn)
         current = 4
+    if current < 5:
+        _migrate_to_v5(conn)
+        current = 5
     return current
