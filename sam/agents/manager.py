@@ -140,6 +140,16 @@ class ManagerAgent:
     def __init__(self, rate_limiter: RateLimitManager) -> None:
         self._rate_limiter = rate_limiter
 
+    def recommend_strategy(self, goal: str) -> str:
+        """Pick execution strategy ('fast', 'parallel_dag', or 'sequential') from quota & goal."""
+        hands_rem = int(self._rate_limiter.get_quota_status("hands")["remaining_requests"])
+        words = len(goal.strip().split())
+        if hands_rem <= 2 or words <= 6:
+            return "fast"
+        if words >= 12 and hands_rem >= 6:
+            return "parallel_dag"
+        return "sequential"
+
     async def create_plan(
         self,
         *,
