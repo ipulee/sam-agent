@@ -8,7 +8,7 @@ Pure Python • Free-tier friendly • Runs on Android Termux & 512 MB RAM serve
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Tests](https://github.com/ipulee/sam-agent/actions/workflows/tests.yml/badge.svg)
-![Version](https://img.shields.io/badge/version-2.0.0-cyan)
+![Version](https://img.shields.io/badge/version-2.0.2-cyan)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![RAM: ~25-60MB](https://img.shields.io/badge/RAM-~25--60MB-brightgreen)
 
@@ -223,6 +223,14 @@ Run the full mocked test suite (zero live API calls):
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+### Offline Memory A/B Eval (FTS5 vs 2-Hop Graph)
+Run `python scripts/eval_memory_ab.py` on an isolated temporary SQLite DB (0 API quota). Termux Python 3.14.11 snapshot:
+```text
+FTS5 hits  : 3/9 (avg  9.8 tok est) — 3/3 on direct notes (~22 tok/hit)
+Graph2H    : 9/9 (avg 63.3 tok est) — adds multi-hop + SUPERSEDES filtering
+```
+*Honest caveat:* this small fixture stores 6/9 multi-hop and trap cases as graph entities/relations rather than `icm_knowledge` notes, and token counts use `ceil(len/4)`. The real trade-off is clear: raw FTS5 is cheaper for direct keyword lookups, while 2-hop graph trades extra prompt tokens for indirect traversal and temporal `SUPERSEDES` tracking.
 
 ---
 

@@ -5,6 +5,19 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] - 2026-12-30
+
+### Fixed
+- **Hybrid Retrieval Temporal Filter (`sam/memory/icm_store.py`):** Added `AND r.invalid_at IS NULL` when expanding 1-hop neighbors from vector-matched extra seeds so superseded edges stay hidden.
+- **Auto-QA Ruff `S108` Cleanliness (`tests/test_mcp_client.py`):** Replaced dummy `/tmp/syn-os` literal with `/custom/syn-os` in env sanitization test.
+
+### Added
+- **Offline Memory A/B Eval (`scripts/eval_memory_ab.py`):** Zero-quota isolated benchmark comparing raw FTS5 (`search_knowledge`) vs 2-hop graph (`retrieve_subgraph`) with honest token trade-offs.
+
+### Changed
+- Removed obsolete local scratch demo scripts (`coba_fitur_keren.py`, `coba_syn.py`) and synchronized `README.md` version badge to `2.0.2`.
+- Bumped package version to `2.0.2` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [2.0.1] - 2026-12-30
 
 ### Fixed
