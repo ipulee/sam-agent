@@ -5,6 +5,15 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-30
+
+### Fixed
+- **Build Mode Step Efficiency & `--resume` Budget (`sam/agents/coder.py`):** Added line counts to the initial workspace file listing, instructed `CoderAgent` to skip redundant `list_files`, `outline_file` on small files (`<= 80` lines), and duplicate `run_check` calls, and extended the step budget when resuming `MAX_STEPS` sessions.
+- **Memory-Only Planning Hint (`sam/agents/manager.py`):** Guided `ManagerAgent` to prefer `writer`/`summarizer` over `researcher` web search when the goal explicitly asks about stored memory.
+
+### Changed
+- Bumped package version to `2.0.1` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [2.0.0] - 2026-12-30
 
 ### Added

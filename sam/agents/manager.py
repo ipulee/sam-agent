@@ -35,6 +35,7 @@ Output STRICT JSON matching this schema (no extra commentary):
 
 Rules:
 - Respect the remaining daily quota provided in the prompt. Prefer fewer, higher-value steps when quota is low.
+- If the goal explicitly asks to answer from stored memory or local notes (e.g. "berdasarkan memori"), prefer `writer` or `summarizer` instead of `researcher` web search.
 - `depends_on` may only reference earlier `seq` numbers.
 - Keep `seq` integers starting from 1.
 - Never include empty instructions.
