@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import atexit
 import contextlib
+import dataclasses
 import json
 import shlex
 import shutil
@@ -40,8 +41,16 @@ from sam.core.backup import backup_database
 from sam.core.bundle import export_bundle, import_bundle
 from sam.core.doctor import build_mcp_client_config, run_doctor_checks
 from sam.core.eval_harness import run_live_smoke, run_offline_eval
+from sam.core.profiles import (
+    create_profile,
+    delete_profile,
+    list_profiles,
+    resolve_profile_paths,
+    use_profile,
+)
 from sam.core.router import route_goal_offline
 from sam.core.tracer import summarize_traces
+from sam.tools.plugins import discover_plugins
 from sam.core.i18n import t
 from sam.core.logging_setup import configure_logging
 from sam.core.state_manager import TaskRecord, TaskStatus
@@ -885,6 +894,8 @@ def _print_help(lang: str = "en", theme: str = "amber") -> None:
         ("system", [
             ("/schedule ...", "list|add|pause|resume|delete"),
             ("/learn <id>", "task -> local SKILL.md"),
+            ("/profile ...", "list|create|use|delete"),
+            ("/plugins", "list local plugins"),
             ("/skills [name]", "inspect local skills"),
             ("/theme [name]", "amber | sage | system"),
             ("/quota", "quota & model health"),
@@ -1399,6 +1410,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="version",
         version=f"sam {__version__}",
     )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="Override active workspace profile",
+    )
     sub = parser.add_subparsers(dest="command")
 
     p_run = sub.add_parser("run", help="Run a deep multi-agent goal")
@@ -1455,6 +1471,18 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_mcp = sub.add_parser("mcp", help="Run SAM as a pure-Python MCP server over stdio")
     p_mcp.add_argument("action", choices=["serve"], help="MCP action (serve)")
+
+    p_prof = sub.add_parser("profile", help="Manage isolated workspace profiles")
+    prof_sub = p_prof.add_subparsers(dest="prof_action")
+    prof_sub.add_parser("list", help="List workspace profiles")
+    p_pr_cr = prof_sub.add_parser("create", help="Create a new profile")
+    p_pr_cr.add_argument("name", help="Profile name")
+    p_pr_use = prof_sub.add_parser("use", help="Switch active profile")
+    p_pr_use.add_argument("name", help="Profile name")
+    p_pr_del = prof_sub.add_parser("delete", help="Delete a profile")
+    p_pr_del.add_argument("name", help="Profile name")
+
+    sub.add_parser("plugins", help="List declarative pure-Python plugins")
 
     p_doc = sub.add_parser("doctor", help="Run zero-quota diagnostics and print MCP setup config")
     p_doc.add_argument("--mcp-config", action="store_true", help="Print copy-paste MCP client JSON")
@@ -1538,7 +1566,39 @@ async def _dispatch(args: argparse.Namespace) -> int:
         args.command == "eval" and getattr(args, "live_smoke", False)
     )
     settings = load_settings(require_api_key=needs_api_key)
+    prof_name, prof_db, prof_ws = resolve_profile_paths(getattr(args, "profile", None))
+    if prof_name != "default":
+        settings = dataclasses.replace(settings, db_path=prof_db, build_workspace_dir=prof_ws)
     configure_logging(log_level=settings.log_level, log_path=settings.db_path.parent / "sam.log")
+
+    if args.command == "profile":
+        act = args.prof_action or "list"
+        if act == "create":
+            created = create_profile(args.name)
+            console.print(f"created profile: {created}")
+            return 0
+        if act == "use":
+            switched = use_profile(args.name)
+            console.print(f"active profile: {switched}")
+            return 0
+        if act == "delete":
+            ok = delete_profile(args.name)
+            console.print(f"deleted profile: {args.name}" if ok else f"profile not found: {args.name}")
+            return 0 if ok else 1
+        active, all_p = list_profiles()
+        for p in all_p:
+            mark = "*" if p == active else " "
+            console.print(f"{mark} {p}")
+        return 0
+
+    if args.command == "plugins":
+        plgs = discover_plugins()
+        if not plgs:
+            console.print("[dim]no plugins found in plugins/[/dim]")
+            return 0
+        for p in plgs:
+            console.print(f"{p.name}  [dim]{escape(p.description)}[/dim]")
+        return 0
 
     if args.command == "skills":
         if args.delete_name:

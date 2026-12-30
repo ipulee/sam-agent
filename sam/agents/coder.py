@@ -14,6 +14,7 @@ from typing import Any
 
 from sam.agents.json_utils import extract_json_object
 from sam.core.db import get_connection, init_db
+from sam.core.hooks import run_hook_event
 from sam.core.notify import send_termux_notification
 from sam.core.rate_limiter import QuotaExhaustedError, RateLimitManager, estimate_tokens
 from sam.memory.episodic import format_lessons_for_prompt
@@ -42,7 +43,8 @@ Available actions:
 4. {"action": "patch_file", "path": "relative/file.py", "search": "exact old lines", "replace": "new lines"}
 5. {"action": "write_file", "path": "relative/file.py", "content": "full file text"}
 6. {"action": "run_check", "command": "python -m unittest discover -s tests -v"}
-7. {"action": "finish", "summary": "Concise summary of what was planned/changed/verified", "next_steps": []}
+7. {"action": "remember", "topic": "short label", "content": "concise reusable fact"}
+8. {"action": "finish", "summary": "Concise summary of what was planned/changed/verified", "next_steps": []}
 
 Rules:
 - Prefer `outline_file` before `read_file` on large files to save tokens.
@@ -435,6 +437,12 @@ class CoderAgent:
             self._ws.apply_patch(preview, undo_batch_id=undo_batch_id)
             if preview.rel_path not in modified_files:
                 modified_files.append(preview.rel_path)
+            hook_res = run_hook_event(self._ws.root, "post_edit")
+            hook_note = ""
+            if hook_res:
+                hook_note = "\n[post_edit hook]: " + "; ".join(
+                    f"{'OK' if h.ok else 'FAIL'} ({h.command})" for h in hook_res
+                )
             if action == "write_file":
                 line_count = len(preview.new_text.splitlines())
                 char_count = len(preview.new_text)
@@ -442,7 +450,7 @@ class CoderAgent:
                     False,
                     f"{action}({rel_path})",
                     f"Wrote {preview.rel_path} completely to disk ({line_count} lines, {char_count} chars). "
-                    "Do NOT rewrite or re-read it; proceed to the next file, run_check, or finish.",
+                    f"Do NOT rewrite or re-read it; proceed to the next file, run_check, or finish.{hook_note}",
                 )
             diff_preview = preview.diff[:1200] if preview.diff else "(no diff)"
             if len(preview.diff) > 1200:
@@ -460,8 +468,18 @@ class CoderAgent:
             return (
                 False,
                 f"{action}({rel_path})",
-                f"Applied successfully to {preview.rel_path}.\n{diff_preview}{guard_note}",
+                f"Applied successfully to {preview.rel_path}.\n{diff_preview}{guard_note}{hook_note}",
             )
+
+        if action == "remember":
+            if self._icm is None:
+                return False, "remember", "ICM memory is disabled in this session."
+            topic = str(payload.get("topic") or "").strip()
+            content = str(payload.get("content") or "").strip()
+            if not topic or not content:
+                return False, "remember", "Error: 'topic' and 'content' are required."
+            knw = self._icm.add_knowledge(topic, content, source_task_id="coder_active")
+            return False, f"remember({topic})", f"Saved to ICM ({knw.id})."
 
         if action == "run_check":
             command = str(payload.get("command") or "").strip()

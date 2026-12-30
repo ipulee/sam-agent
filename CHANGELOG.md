@@ -5,6 +5,17 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-30
+
+### Added
+- **Multi-Workspace Profiles (`sam/core/profiles.py`, `sam profile`, `--profile`):** Isolate databases and workspaces across named profiles (`default`, `work`, `personal`) while keeping `default` backwards-compatible.
+- **Opt-In Lifecycle Hooks (`sam/core/hooks.py`):** Execute `.sam/hooks.json` (`post_edit`, `on_task_done`) safely with `shell=False` and sanitized environment variables, wired into `CoderAgent`.
+- **Declarative Pure-Python Plugins (`sam/tools/plugins.py`, `sam plugins`):** AST-based zero-execution plugin discovery for `plugins/*.py` (`PLUGIN_META`) with explicit `run(args)` invocation.
+- **Active Memory Write (`CoderAgent`):** Added `remember` action so `CoderAgent` can persist key discoveries into ICM mid-loop.
+
+### Changed
+- Bumped package version to `1.9.0` in `sam/__init__.py` and `pyproject.toml`.
+
 ## [1.8.0] - 2026-12-30
 
 ### Added
