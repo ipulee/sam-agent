@@ -19,17 +19,22 @@ _SENSITIVE_ENV_MARKERS: tuple[str, ...] = (
     "TOKEN",
     "PASSWORD",
     "CREDENTIAL",
+    "PRIVATE_KEY",
 )
 
 
+def _is_sensitive_env_key(key: str) -> bool:
+    upper = key.upper()
+    return any(marker in upper for marker in _SENSITIVE_ENV_MARKERS)
+
+
 def _sanitized_mcp_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if not any(marker in k.upper() for marker in _SENSITIVE_ENV_MARKERS)
-    }
+    env = {k: v for k, v in os.environ.items() if not _is_sensitive_env_key(k)}
     if extra_env:
-        env.update(extra_env)
+        # Filter extra_env too so callers cannot accidentally re-inject secrets.
+        for k, v in extra_env.items():
+            if not _is_sensitive_env_key(k):
+                env[k] = v
     return env
 
 

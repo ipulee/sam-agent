@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sam.mcp.client import MCPStdioClient, sieve_mcp_output
+from sam.mcp.client import MCPStdioClient, _sanitized_mcp_env, sieve_mcp_output
 
 
 class TestMCPStdioClient(unittest.IsolatedAsyncioTestCase):
@@ -57,6 +57,20 @@ class TestMCPStdioClient(unittest.IsolatedAsyncioTestCase):
         client = MCPStdioClient(["nonexistent_sam_mcp_binary_xyz"])
         with self.assertRaises(OSError):
             await client.start()
+
+    def test_sanitized_mcp_env_filters_extra_env_secrets(self) -> None:
+        env = _sanitized_mcp_env(
+            {
+                "PYTHONPATH": "/tmp/syn-os",
+                "OPENAI_API_KEY": "sk-should-be-dropped",
+                "GITHUB_TOKEN": "ghp-should-be-dropped",
+                "MY_PRIVATE_KEY": "pem-should-be-dropped",
+            }
+        )
+        self.assertEqual(env.get("PYTHONPATH"), "/tmp/syn-os")
+        self.assertNotIn("OPENAI_API_KEY", env)
+        self.assertNotIn("GITHUB_TOKEN", env)
+        self.assertNotIn("MY_PRIVATE_KEY", env)
 
 
 if __name__ == "__main__":
