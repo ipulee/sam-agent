@@ -61,13 +61,13 @@ class TestMCPStdioClient(unittest.IsolatedAsyncioTestCase):
     def test_sanitized_mcp_env_filters_extra_env_secrets(self) -> None:
         env = _sanitized_mcp_env(
             {
-                "PYTHONPATH": "/tmp/syn-os",
+                "PYTHONPATH": "/custom/syn-os",
                 "OPENAI_API_KEY": "sk-should-be-dropped",
                 "GITHUB_TOKEN": "ghp-should-be-dropped",
                 "MY_PRIVATE_KEY": "pem-should-be-dropped",
             }
         )
-        self.assertEqual(env.get("PYTHONPATH"), "/tmp/syn-os")
+        self.assertEqual(env.get("PYTHONPATH"), "/custom/syn-os")
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertNotIn("GITHUB_TOKEN", env)
         self.assertNotIn("MY_PRIVATE_KEY", env)

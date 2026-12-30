@@ -865,7 +865,7 @@ class ICMStore:
                         FROM icm_relations r
                         JOIN icm_entities s ON s.id = r.source_id
                         JOIN icm_entities t ON t.id = r.target_id
-                        WHERE r.source_id = ? OR r.target_id = ?
+                        WHERE (r.source_id = ? OR r.target_id = ?) AND r.invalid_at IS NULL
                         ORDER BY r.confidence DESC, r.updated_at DESC
                         LIMIT ?
                         """,
