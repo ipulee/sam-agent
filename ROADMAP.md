@@ -23,11 +23,12 @@ The endgame of `sam-agent` is not a feature checklist or version number—it is 
 
 ---
 
-## Measured Baseline (`v2.0.2`)
+## Measured Baseline (`v2.1.0`)
 Observed on Android Termux (`aarch64`, Python `3.14.11`) via `python3 scripts/eval_memory_ab.py` on an isolated temporary SQLite database (`0` API quota, `ceil(len(text) / 4)` offline token estimate):
 
-- `FTS5 hits  : 3/9 (avg  9.8 tok est)` — `3/3` recall on direct keyword notes (`~22` est tokens per hit).
-- `Graph2H    : 9/9 (avg 63.3 tok est)` — resolves multi-hop `A -> B -> C` queries and filters expired `SUPERSEDES` edges, at `~6x` higher average prompt token cost.
+- `FTS5 hits     : 3/9 (avg  9.8 tok est)` — `3/3` recall on direct keyword notes (`~22` est tokens per hit).
+- `Graph2H       : 9/9 (avg 63.3 tok est)` — full entity descriptions + relations + evidence (`~6x` FTS5 avg tokens).
+- `Graph2H(conc) : 9/9 (avg 29.7 tok est)` — `concise=True` drops redundant entity bullets and boilerplate (`~53%` token reduction) while keeping `9/9` hits.
 - *Honest caveat:* `6/9` fixture cases (`multihop` and `trap`) store facts as graph entities/relations rather than `icm_knowledge` notes, exaggerating raw FTS5 misses while clearly exposing Graph2H token overhead on direct queries.
 
 ---
@@ -35,7 +36,7 @@ Observed on Android Termux (`aarch64`, Python `3.14.11`) via `python3 scripts/ev
 ## Execution Horizons
 
 ### Horizon 1 — Raw Truth, Zero-LLM Memory & Peer Negotiation (`v2.1` → `v2.4`)
-- **[ ] `v2.1.0` — Immutable Raw Log & Budget-Aware Recall:**
+- **[x] `v2.1.0` — Immutable Raw Log & Budget-Aware Recall:**
   - Add an append-only `raw_events` ledger + FTS5 index + read-only SQL inspection so original details are never lost to aggressive curation summaries.
   - Add budget-aware formatting in `ICMStore.format_for_prompt()` to trim unnecessary graph overhead on direct keyword lookups while keeping multi-hop accuracy intact.
 - **[ ] `v2.2.0` — Zero-LLM Operational Memory:**

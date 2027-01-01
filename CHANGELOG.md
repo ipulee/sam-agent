@@ -5,6 +5,13 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2027-01-01
+
+### Added
+- **Immutable Raw Experience Ledger (`sam/memory/raw_events.py`, schema `v6`):** Added append-only `raw_events` + `raw_events_fts` (`unicode61 tokenchars '_.-'`) with automatic secret scrubbing, wired into `Orchestrator`, `fast_mode`, and `ingest_directory` so original details survive even when ICM curation skips or summarizes aggressively.
+- **Raw Log Inspection (`sam raw [query]` / `/raw`):** Zero-quota CLI and interactive search over immutable raw logs, plus automatic `raw_events` fallback in `fast_mode` when ICM knowledge notes are absent.
+- **Budget-Aware Concise Recall (`ICMStore.format_for_prompt(..., concise=True)`):** Cuts Fast Mode graph prompt overhead from `63.3` to `29.7` avg estimated tokens (`~53%` reduction) while preserving `9/9` hits in `scripts/eval_memory_ab.py`.
+
 ## [2.0.2] - 2026-12-30
 
 ### Fixed
