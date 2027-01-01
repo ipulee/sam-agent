@@ -1,44 +1,63 @@
 # ROADMAP — Sovereign Agentic Memory (`sam-agent`)
 
-## True Endgame (North Star, Bukan Sekadar Nomor Versi)
-1. **Model-Immortal Sovereign Brain:** Organisme kognitif dalam 1 file SQLite kecil (<60 MB RAM) yang memisahkan *kecerdasan & ingatan* dari bobot model cloud. Model AI boleh berganti (Gemini → Groq → model lokal HP → model masa depan), tetapi identitas, ingatan, pelajaran kegagalan, dan keahlian tetap milik pengguna selamanya.
-2. **Asymptotic Zero-Token Intelligence:** Kebalikan dari agen cloud yang makin boros — semakin lama `sam` hidup bersama penggunanya, semakin banyak pola kerja yang dikompilasi menjadi refleks lokal teruji, sehingga ketergantungan token LLM pada tugas rutin turun mendekati nol.
-3. **Adaptive Agent-to-Agent Diplomacy:** `sam` mampu berkomunikasi dengan agen lain di luar sana (mis. protokol A2A / MCP), menegosiasikan aturan main secara adaptif (batas data, format, anggaran langkah, tingkat kepercayaan), dan mengingat reputasi tiap rekan agen untuk memperketat atau melonggarkan aturan di interaksi berikutnya. *(Bila dipasangkan opsional dengan `syn-os`, aturan hasil negosiasi ditegakkan secara deterministik tanpa mengubah independensi masing-masing proyek).*
+## Thesis: Why `sam-agent` Exists
+Modern AI assistants are built around rented amnesia: intelligence lives inside proprietary GPU clusters, context disappears when sessions reset, and operating cost scales upward with every additional memory and repeated task.
+
+`sam-agent` explores the opposite architectural thesis: **decoupling long-term cognitive competence from model weights inside a single, portable pure-Python SQLite runtime (`<60 MB` RAM on Android Termux and 512 MB VPS hosts)** where:
+- Raw experience is preserved intact rather than destroyed by lossy pre-summarization.
+- Routine operational memory and repeated workflows progressively compile down toward **zero LLM tokens**.
+- External peer agents are treated as untrusted collaborators bound by explicit, reputation-adaptive contracts rather than blind trust.
 
 ---
 
-## Kondisi Dasar Terukur Saat Ini (`v2.0.2`)
-Snapshot nyata di Android Termux (Python 3.14.11) dari `python3 scripts/eval_memory_ab.py` (DB sementara, 0 kuota API, estimasi `ceil(len/4)`):
-- `FTS5 hits  : 3/9 (avg 9.8 tok est)` — `3/3` pada catatan langsung (~22 tok/hit).
-- `Graph2H    : 9/9 (avg 63.3 tok est)` — unggul di multi-hop & `SUPERSEDES`, tapi ~6× lebih mahal token rata-rata (6/9 kasus di fixture tersimpan di tabel entity/relation).
+## True Endgame (The Terminal Equilibrium)
+The endgame of `sam-agent` is not a feature checklist or version number—it is an operational state defined by three properties:
+
+1. **Model-Immortal Cognitive Identity:** A single portable `sam.db` file owns the user's long-term knowledge, failure lessons, reputation ledger, and compiled skills. Underlying LLMs (Gemini, Groq, OpenRouter, local phone models, or future architectures) can be swapped at any time without losing who the agent is or what it knows.
+2. **Asymptotic Zero-Token Intelligence:** Instead of burning linearly more tokens over time, `sam` treats LLMs as occasional compilers and architects: proven recurring workflows crystallize into deterministic local reflexes until routine daily work runs at near-zero marginal token cost.
+3. **Adaptive Agent-to-Agent Diplomacy:** `sam` discovers external agents over open protocols (MCP / A2A), negotiates explicit interaction contracts (data exposure scope, output schemas, step budgets, verification gates), and dynamically tightens or relaxes rules per peer based on observed reliability recorded in SQLite. *(When paired optionally with `syn-os`, negotiated boundaries are enforced deterministically at the syscall layer while keeping both projects 100% independent.)*
+
+### Explicit Non-Goals (Honest Scope)
+- `sam-agent` does **not** train neural network weights or ship heavy vector/ML stacks (no PyTorch, NumPy, FAISS, ChromaDB, or Node builds).
+- It does **not** depend on `syn-os` or any cloud orchestrator; every capability degrades gracefully to pure Python + SQLite.
 
 ---
 
-## Peta Jalan Bertahap
+## Measured Baseline (`v2.0.2`)
+Observed on Android Termux (`aarch64`, Python `3.14.11`) via `python3 scripts/eval_memory_ab.py` on an isolated temporary SQLite database (`0` API quota, `ceil(len(text) / 4)` offline token estimate):
 
-### Horizon 1 — Raw Truth, Zero-LLM Memory, & Protokol Negosiasi (`v2.1` → `v2.4`)
-- **Langkah 1 (`v2.1.0`) — Immutable Raw Log & Hemat Token Recall:**
-  - Tambah tabel `raw_events` (*append-only*, tidak pernah diringkas paksa) + FTS5 agar detail asli tidak hilang saat kurasi.
-  - Mode *budget-aware* di `ICMStore.format_for_prompt()` untuk memangkas overhead token Graph2H pada pertanyaan langsung.
-- **Langkah 2 (`v2.2.0`) — Zero-LLM Memory Operations:**
-  - Ekstraksi entitas/relasi/pelajaran episodik secara deterministik (AST/kode/wikilink/aturan lokal) sebagai jalur default hemat kuota; LLM Curator hanya dipanggil opsional saat memang dibutuhkan.
-- **Langkah 3 (`v2.3.0`) — Habit Compiler (LLM sebagai Compiler):**
-  - Upgrade `sam/skills/distiller.py` & `sam/core/router.py` agar tugas berulang yang terbukti sukses (≥ 3×) dikompilasi menjadi alur DAG deterministik terverifikasi yang jalan dengan **0 token perencana**.
-- **Langkah 4 (`v2.4.0`) — A2A Discovery & Adaptive Policy Negotiation:**
-  - Tambah lapisan protokol antar-agen ringan (pure-Python `httpx` + JSON-RPC + *Agent Card*) beserta **negosiasi kontrak tugas** (batas akses, format, *budget*, *trust score* per agen di SQLite) + evaluasi jujur memori panjang (gaya LoCoMo / DolphinBench subset).
-
-### Horizon 2 — Self-Evolving Mind & Small-Model Parity
-- Deteksi mandiri saat kebiasaan/skill terkompilasi mulai usang akibat perubahan dunia nyata, menguji ulang asumsi di sandbox, dan mengoreksi kepercayaan lama tanpa menghapus log mentah.
-- Kemampuan menjalankan tugas kompleks dengan model lokal kecil offline di HP (karena struktur ingatan & refleks lokal menanggung sebagian besar beban kerja).
-- Negosiasi aturan otomatis antar-agen yang saling menguji klaim (bukan sekadar percaya teks balasan agen asing).
-
-### Horizon 3 — Endgame Sejati
-- Satu file `sam.db` menjadi hub memori & reputasi lintas seluruh alat AI penggunanya, menunjukkan kurva penurunan konsumsi token LLM menuju nol pada beban kerja rutin berulang, serta mampu berkolaborasi aman lintas agen asing dengan aturan yang beradaptasi dari pengalaman nyata.
+- `FTS5 hits  : 3/9 (avg  9.8 tok est)` — `3/3` recall on direct keyword notes (`~22` est tokens per hit).
+- `Graph2H    : 9/9 (avg 63.3 tok est)` — resolves multi-hop `A -> B -> C` queries and filters expired `SUPERSEDES` edges, at `~6x` higher average prompt token cost.
+- *Honest caveat:* `6/9` fixture cases (`multihop` and `trap`) store facts as graph entities/relations rather than `icm_knowledge` notes, exaggerating raw FTS5 misses while clearly exposing Graph2H token overhead on direct queries.
 
 ---
 
-## Aturan Keras Pengujian & Data (Wajib Dipatuhi AI & Manusia)
-1. **Boundary-Only Mocking:** Mock (`httpx.MockTransport`, fake search provider) **HANYA** diizinkan di batas jaringan luar/API berbayar agar unit test tetap 0 kuota. **DILARANG** memalsukan mock untuk modul inti sendiri (`ICMStore`, `StateManager`, `RateLimitManager`, `Orchestrator`, `CoderAgent`, `MCPStdioClient`/`ICMMcpServer`).
-2. **Jangan Ubah Test Demi Meluluskan Kode:** Jika ada test gagal karena keterbatasan desain, perbaiki kodenya atau tulis batasan jujurnya — jangan melonggarkan assertion agar terlihat hijau.
-3. **Semua Angka Wajib By Data:** Setiap klaim hemat token, latensi, akurasi recall, atau pengurangan LLM call wajib berasal dari output perintah benchmark yang benar-benar dijalankan (bukan angka tebakan), lengkap dengan ukuran dataset, metode estimasi, dan skenario gagalnya.
-4. **Independen 100%:** `sam-agent` harus tetap berfungsi penuh tanpa `syn-os`; integrasi `SynOSBridge` maupun protokol A2A bersifat opsional.
+## Execution Horizons
+
+### Horizon 1 — Raw Truth, Zero-LLM Memory & Peer Negotiation (`v2.1` → `v2.4`)
+- **[ ] `v2.1.0` — Immutable Raw Log & Budget-Aware Recall:**
+  - Add an append-only `raw_events` ledger + FTS5 index + read-only SQL inspection so original details are never lost to aggressive curation summaries.
+  - Add budget-aware formatting in `ICMStore.format_for_prompt()` to trim unnecessary graph overhead on direct keyword lookups while keeping multi-hop accuracy intact.
+- **[ ] `v2.2.0` — Zero-LLM Operational Memory:**
+  - Extract deterministic entities, relations, code symbols, `[[wikilinks]]`, and failure lessons locally without spending LLM calls on routine memory writes; reserve `MemoryCurator` LLM calls for optional deep synthesis.
+- **[ ] `v2.3.0` — Habit Compiler (LLM as Compiler):**
+  - Upgrade `sam/skills/distiller.py` and `sam/core/router.py` so workflows succeeding repeatedly (`>= 3` runs) compile into validated deterministic DAGs/procedures executing with `0` planning LLM tokens.
+- **[ ] `v2.4.0` — A2A Discovery, Adaptive Policy Negotiation & Long-Horizon Eval:**
+  - Implement a zero-SDK peer agent layer (`httpx` + JSON-RPC + Agent Card discovery) with explicit contract negotiation (allowed data, output schema, step/budget caps) and persistent per-peer trust scoring in SQLite.
+  - Add a reproducible long-horizon memory benchmark modeled on LoCoMo / DolphinBench subsets (`>= 50` scenarios) comparing raw log + FTS5 vs Zero-LLM graph vs LLM-curated memory.
+
+### Horizon 2 — Self-Evolving Epistemic Mind & Small-Model Parity
+- **Self-Revalidating Habits:** Automatically detect when compiled reflexes drift from changing workspace/external state, re-verify assumptions in sandboxed checks, and supersede stale lessons without erasing raw logs.
+- **Small-Model Parity:** Maintain reliable multi-step execution when backed by compact local offline models (`1B–3B` class on mobile) by offloading state, memory, and deterministic habits into SQLite.
+- **Adversarial Peer Verification:** Treat outputs from external negotiated agents as untrusted data verified against explicit contracts before curating into long-term memory.
+
+### Horizon 3 — Endgame Validation (Asymptotic Zero-Token Sovereignty)
+- **Empirical Amortization Curve:** Demonstrate across a reproducible 100-task recurring workload that per-task LLM token consumption drops toward zero on routine paths while a single `sam.db` serves as a shared portable brain across external harnesses (`sam mcp serve`) and negotiated peer agents.
+
+---
+
+## Engineering, Testing & Evidence Standards
+1. **Boundary-Only Mocking (Zero Fake Mocks):** External network/paid LLM boundaries (`httpx.MockTransport`, fake search providers) may be mocked to keep unit tests at `0` API quota. **Never** mock internal core modules (`ICMStore`, `StateManager`, `RateLimitManager`, `Orchestrator`, `CoderAgent`, `MCPStdioClient`, `ICMMcpServer`) to force green tests.
+2. **No Softened Assertions:** Never weaken test assertions or fabricate happy-path shortcuts to hide failures; write failing regression or adversarial tests prior to fixes.
+3. **Strict Data-Backed Claims:** Every latency, token-savings, or recall metric in documentation must originate from observed terminal runs, stating the exact command, dataset size, token estimator, and failure cases.
+4. **100% Independence Invariant:** `sam-agent` must remain fully functional without `syn-os`; `SynOSBridge` and external A2A peers are strictly optional.
