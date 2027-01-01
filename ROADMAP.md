@@ -39,13 +39,16 @@ Observed on Android Termux (`aarch64`, Python `3.14.11`) via `python3 scripts/ev
 - **[x] `v2.1.0` — Immutable Raw Log & Budget-Aware Recall:**
   - Add an append-only `raw_events` ledger + FTS5 index + read-only SQL inspection so original details are never lost to aggressive curation summaries.
   - Add budget-aware formatting in `ICMStore.format_for_prompt()` to trim unnecessary graph overhead on direct keyword lookups while keeping multi-hop accuracy intact.
-- **[ ] `v2.2.0` — Zero-LLM Operational Memory:**
+- **[ ] `v2.2.0` — Zero-LLM Operational Memory & Procedural Traces:**
   - Extract deterministic entities, relations, code symbols, `[[wikilinks]]`, and failure lessons locally without spending LLM calls on routine memory writes; reserve `MemoryCurator` LLM calls for optional deep synthesis.
+  - Extract compact rule-based procedural traces (`<300` est tokens: ordered tool steps, artifacts touched, and exact verify commands, inspired by *Memorable* 2026) directly from `CoderAgent` / `Orchestrator` runs with `0` LLM calls.
+  - Apply deterministic evidence calibration (conflict and temporal filtering before prompt injection without calling an LLM, inspired by *Zero-Mem* 2026).
 - **[ ] `v2.3.0` — Habit Compiler (LLM as Compiler):**
   - Upgrade `sam/skills/distiller.py` and `sam/core/router.py` so workflows succeeding repeatedly (`>= 3` runs) compile into validated deterministic DAGs/procedures executing with `0` planning LLM tokens.
 - **[ ] `v2.4.0` — A2A Discovery, Adaptive Policy Negotiation & Long-Horizon Eval:**
   - Implement a zero-SDK peer agent layer (`httpx` + JSON-RPC + Agent Card discovery) with explicit contract negotiation (allowed data, output schema, step/budget caps) and persistent per-peer trust scoring in SQLite.
-  - Add a reproducible long-horizon memory benchmark modeled on LoCoMo / DolphinBench subsets (`>= 50` scenarios) comparing raw log + FTS5 vs Zero-LLM graph vs LLM-curated memory.
+  - Treat external Agent Card descriptions strictly as untrusted data (guarding against promotional/adversarial card manipulation shown in *A2AEcoBench* 2026); prioritize verified SQLite execution history and explicit pre-declared selection rules over self-reported claims.
+  - Add a reproducible long-horizon memory benchmark modeled on LoCoMo / DolphinBench subsets (`>= 50` scenarios) publishing exact datasets, deterministic grading rubrics, and prompt-token budgets alongside accuracy (zero benchmark theater).
 
 ### Horizon 2 — Self-Evolving Epistemic Mind & Small-Model Parity
 - **Self-Revalidating Habits:** Automatically detect when compiled reflexes drift from changing workspace/external state, re-verify assumptions in sandboxed checks, and supersede stale lessons without erasing raw logs.
