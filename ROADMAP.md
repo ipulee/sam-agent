@@ -23,7 +23,7 @@ The endgame of `sam-agent` is not a feature checklist or version number—it is 
 
 ---
 
-## Measured Baseline (`v2.1.0`)
+## Measured Baseline (`v2.2.0`)
 Observed on Android Termux (`aarch64`, Python `3.14.11`) via `python3 scripts/eval_memory_ab.py` on an isolated temporary SQLite database (`0` API quota, `ceil(len(text) / 4)` offline token estimate):
 
 - `FTS5 hits     : 3/9 (avg  9.8 tok est)` — `3/3` recall on direct keyword notes (`~22` est tokens per hit).
@@ -39,12 +39,13 @@ Observed on Android Termux (`aarch64`, Python `3.14.11`) via `python3 scripts/ev
 - **[x] `v2.1.0` — Immutable Raw Log & Budget-Aware Recall:**
   - Add an append-only `raw_events` ledger + FTS5 index + read-only SQL inspection so original details are never lost to aggressive curation summaries.
   - Add budget-aware formatting in `ICMStore.format_for_prompt()` to trim unnecessary graph overhead on direct keyword lookups while keeping multi-hop accuracy intact.
-- **[ ] `v2.2.0` — Zero-LLM Operational Memory & Procedural Traces:**
+- **[x] `v2.2.0` — Zero-LLM Operational Memory & Procedural Traces:**
   - Extract deterministic entities, relations, code symbols, `[[wikilinks]]`, and failure lessons locally without spending LLM calls on routine memory writes; reserve `MemoryCurator` LLM calls for optional deep synthesis.
   - Extract compact rule-based procedural traces (`<300` est tokens: ordered tool steps, artifacts touched, and exact verify commands, inspired by *Memorable* 2026) directly from `CoderAgent` / `Orchestrator` runs with `0` LLM calls.
   - Apply deterministic evidence calibration (conflict and temporal filtering before prompt injection without calling an LLM, inspired by *Zero-Mem* 2026).
-- **[ ] `v2.3.0` — Habit Compiler (LLM as Compiler):**
-  - Upgrade `sam/skills/distiller.py` and `sam/core/router.py` so workflows succeeding repeatedly (`>= 3` runs) compile into validated deterministic DAGs/procedures executing with `0` planning LLM tokens.
+- **[ ] `v2.3.0` — Habit Compiler with Pre-Commit Gating (LLM as Compiler):**
+  - Upgrade `sam/skills/distiller.py` and `sam/core/router.py` so recurring successful workflows (`>= 3` runs) compile into **typed, parameterized workflows** (narrow slot extraction + graceful LLM fallback on mismatch/paraphrase + drift checks, avoiding brittle hardcoded scripts) that run with `0` planning LLM tokens on matched paths.
+  - Enforce a **pre-commit validation gate** (held-out check + isolation from failing/untrusted traces) and a **rejected-edit buffer** before promoting any compiled habit or skill, preventing irreversible cross-round skill contamination (*When Self-Evolution Backfires* / *SkillOpt*, 2026).
 - **[ ] `v2.4.0` — A2A Discovery, Adaptive Policy Negotiation & Long-Horizon Eval:**
   - Implement a zero-SDK peer agent layer (`httpx` + JSON-RPC + Agent Card discovery) with explicit contract negotiation (allowed data, output schema, step/budget caps) and persistent per-peer trust scoring in SQLite.
   - Treat external Agent Card descriptions strictly as untrusted data (guarding against promotional/adversarial card manipulation shown in *A2AEcoBench* 2026); prioritize verified SQLite execution history and explicit pre-declared selection rules over self-reported claims.
