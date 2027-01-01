@@ -11,6 +11,7 @@ from sam.app import SAMRuntime
 from sam.core.db import get_connection
 from sam.memory.chunker import chunk_text, compute_sha256, extract_wikilinks
 from sam.memory.icm_store import normalize_entity_name
+from sam.memory.raw_events import RawEventStore
 
 SUPPORTED_EXTENSIONS: frozenset[str] = frozenset({".md", ".txt", ".py", ".json", ".csv"})
 DEFAULT_CHUNK_CHARS = 1800
@@ -95,6 +96,7 @@ async def ingest_directory(
     root = Path(inbox_dir)
     root.mkdir(parents=True, exist_ok=True)
     processed_dir = root / "processed"
+    raw_store = RawEventStore(runtime.settings.db_path)
 
     files_processed = 0
     files_skipped = 0
@@ -136,6 +138,13 @@ async def ingest_directory(
 
         chunks = chunk_text(content, max_chars=max_chunk_chars, is_markdown=is_md)[:max_chunks_per_file]
         for chunk in chunks:
+            with contextlib.suppress(Exception):
+                raw_store.append(
+                    source_type="ingest",
+                    source_id=file_key,
+                    role_or_tag=f"chunk_{chunk.index}",
+                    content=chunk.format_with_breadcrumb(),
+                )
             prior_vec = (
                 await runtime.embedder.embed_safe(
                     f"{path.stem} {' '.join(chunk.heading_path)}".strip(),

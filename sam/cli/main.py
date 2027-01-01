@@ -56,6 +56,7 @@ from sam.core.i18n import t
 from sam.core.logging_setup import configure_logging
 from sam.core.state_manager import TaskRecord, TaskStatus
 from sam.memory.dream import run_dream_cycle, undo_dream_run
+from sam.memory.raw_events import RawEventStore
 from sam.core.scheduler import (
     ALLOWED_JOB_KINDS,
     add_scheduled_job,
@@ -682,6 +683,25 @@ async def _render_memory(runtime: SAMRuntime, query: str = "") -> None:
             console.print(f"  [dim]{n.id}[/dim]  {escape(n.topic)} — [dim]{escape(n.content[:60])}[/dim]")
 
 
+def _render_raw_events(runtime: SAMRuntime, query: str = "") -> None:
+    store = RawEventStore(runtime.settings.db_path)
+    total = store.count()
+    cleaned = query.strip()
+    items = store.search(cleaned, limit=10) if cleaned else store.recent(limit=10)
+    if not items:
+        msg = "No matching raw events found." if cleaned else "Raw event log is empty."
+        console.print(f"[dim]{msg} (total: {total})[/dim]")
+        return
+    header = f"Raw Events ({len(items)}/{total})" + (f": {escape(cleaned)}" if cleaned else "")
+    console.print(f"\n[bold]{header}[/bold]")
+    for ev in items:
+        snippet = " ".join(ev.content.strip().split())
+        if len(snippet) > 120:
+            snippet = snippet[:117] + "..."
+        tag = f"{ev.source_type}/{ev.role_or_tag}" if ev.role_or_tag else ev.source_type
+        console.print(f"  [dim]{ev.id}[/dim] [{escape(tag)}] {escape(snippet)}")
+
+
 async def backfill_embeddings(runtime: SAMRuntime, *, limit: int = 100) -> dict[str, int]:
     """Generate and persist Gemini Embedding 2 vectors for legacy ICM entries missing them."""
     if runtime.embedder is None:
@@ -886,6 +906,7 @@ def _print_help(lang: str = "en", theme: str = "amber") -> None:
         ]),
         ("memory", [
             ("/memory [q]", "2-hop hybrid search"),
+            ("/raw [q]", "immutable raw event log"),
             ("/ingest [dir]", "ingest files from inbox/"),
             ("/export [dir]", "export obsidian vault"),
             ("/backfill", "embed legacy notes"),
@@ -1229,6 +1250,10 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
                     await _render_memory(runtime, raw[len("/memory") :].strip())
                 continue
 
+            if raw == "/raw" or raw.startswith("/raw "):
+                _render_raw_events(runtime, raw[len("/raw") :].strip())
+                continue
+
             if raw.startswith("/skills") or raw.startswith("/skill "):
                 parts = shlex.split(raw)
                 if len(parts) >= 3 and parts[1] in {"--delete", "delete"}:
@@ -1449,6 +1474,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_mem = sub.add_parser("memory", help="Inspect ICM semantic memory")
     p_mem.add_argument("query", nargs="*", help="Optional query for 2-hop hybrid traversal")
+
+    p_raw = sub.add_parser("raw", help="Search or inspect immutable raw event logs")
+    p_raw.add_argument("query", nargs="*", help="Optional FTS5 search query")
 
     p_sk = sub.add_parser("skills", help="List, inspect, or delete local Agent Skills (SKILL.md)")
     p_sk.add_argument("name", nargs="?", default="", help="Optional skill name to inspect")
@@ -1900,6 +1928,9 @@ async def _dispatch(args: argparse.Namespace) -> int:
                 return 0 if ok else 1
             if args.command == "memory":
                 await _render_memory(runtime, " ".join(args.query))
+                return 0
+            if args.command == "raw":
+                _render_raw_events(runtime, " ".join(args.query))
                 return 0
             if args.command == "forget":
                 return _handle_forget(
