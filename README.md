@@ -8,7 +8,7 @@ Pure Python • Free-tier friendly • Runs on Android Termux & 512 MB RAM serve
 
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Tests](https://github.com/ipulee/sam-agent/actions/workflows/tests.yml/badge.svg)
-![Version](https://img.shields.io/badge/version-2.1.0-cyan)
+![Version](https://img.shields.io/badge/version-2.2.0-cyan)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![RAM: ~25-60MB](https://img.shields.io/badge/RAM-~25--60MB-brightgreen)
 
@@ -151,7 +151,7 @@ flowchart TD
 | :--- | :--- |
 | `python -m sam memory [query]` | Show ICM stats, top entities, or 2-hop hybrid search |
 | `python -m sam raw [query]` | Search or inspect immutable raw event logs (`raw_events`) |
-| `python -m sam ingest [dir] [--keep]` | Chunk and ingest `.md`/`.txt`/`.py`/`.json`/`.csv` from `inbox/` |
+| `python -m sam ingest [dir] [--keep] [--zero-llm]` | Chunk and ingest `.md`/`.txt`/`.py`/`.json`/`.csv` from `inbox/` (`--zero-llm` = 0 API calls) |
 | `python -m sam export [dir]` | Export ICM graph as an Obsidian Markdown vault |
 | `python -m sam backfill [--limit N]` | Generate `gemini-embedding-2` vectors for legacy entries |
 | `python -m sam dream [--dry-run] [--undo]` | Run 0-LLM memory hygiene (cache GC, dedup, decay, soft-archive) |

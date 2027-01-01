@@ -5,6 +5,14 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2027-01-01
+
+### Added
+- **Zero-LLM Operational Memory (`sam/memory/zero_extract.py`, `SAM_ZERO_LLM_CURATE`):** Deterministic extractor deriving Python AST symbols, Markdown headings/`[[wikilinks]]`, file paths, backticked identifiers, URLs, and concise takeaways with `0` LLM calls (secret-scrubbed and anti-poisoning aware).
+- **Compact Procedural Traces (`procedural_traces`, schema `v7`):** Rule-extracted ordered tool procedures (`<= 290` est tokens, `0` LLM calls) recorded automatically on completed `CoderAgent` runs and injected into matching future coding sessions.
+- **Deterministic Evidence Calibration (`calibrate_subgraph`):** Automatically prunes stale `CONTRADICTS` edges eclipsed by `SUPERSEDES` and near-duplicate knowledge notes inside `MemorySubgraph.format_for_prompt()`.
+- **Zero-API Ingest CLI (`sam ingest --zero-llm` / `/ingest --zero-llm`):** Skips LLM curator, embedding calls, and API-key checks for completely offline local ingestion.
+
 ## [2.1.0] - 2027-01-01
 
 ### Added
