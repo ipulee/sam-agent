@@ -105,6 +105,7 @@ async def build_sam_runtime(
             rate_limiter=rate_limiter,
             store=icm_store,
             embedder=embedder,
+            default_zero_llm=cfg.zero_llm_curate,
         )
 
         async def memory_context_provider(goal: str) -> str:

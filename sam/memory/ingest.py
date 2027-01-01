@@ -91,6 +91,7 @@ async def ingest_directory(
     max_chunk_chars: int = DEFAULT_CHUNK_CHARS,
     max_chunks_per_file: int = DEFAULT_MAX_CHUNKS_PER_FILE,
     skip_unchanged: bool = True,
+    zero_llm: bool | None = None,
 ) -> dict[str, int]:
     """Read supported files from `inbox_dir`, chunk cleanly for TPM limits, and distill into ICM."""
     root = Path(inbox_dir)
@@ -145,19 +146,26 @@ async def ingest_directory(
                     role_or_tag=f"chunk_{chunk.index}",
                     content=chunk.format_with_breadcrumb(),
                 )
+            use_zero_llm = (
+                runtime.settings.zero_llm_curate if zero_llm is None else zero_llm
+            )
             prior_vec = (
                 await runtime.embedder.embed_safe(
                     f"{path.stem} {' '.join(chunk.heading_path)}".strip(),
                     task_type="RETRIEVAL_QUERY",
                 )
-                if runtime.embedder is not None
+                if (runtime.embedder is not None and not use_zero_llm)
                 else None
             )
-            prior_ctx = runtime.icm_store.retrieve_hybrid_subgraph(
-                f"{path.stem} {chunk.text[:200]}",
-                query_vector=prior_vec,
-                max_hops=1,
-            ).format_for_prompt(max_chars=1200)
+            prior_ctx = (
+                runtime.icm_store.retrieve_hybrid_subgraph(
+                    f"{path.stem} {chunk.text[:200]}",
+                    query_vector=prior_vec,
+                    max_hops=1,
+                ).format_for_prompt(max_chars=1200)
+                if not use_zero_llm
+                else ""
+            )
 
             label = f"{path.name} ({chunk.index}/{chunk.total})" if chunk.total > 1 else path.name
             stats = await runtime.memory_curator.curate_task(
@@ -165,6 +173,7 @@ async def ingest_directory(
                 goal=f"Ingest local document: {label}",
                 final_output=chunk.format_with_breadcrumb(),
                 prior_memory=prior_ctx,
+                zero_llm=use_zero_llm,
             )
             entities_added += stats["entities_upserted"]
             relations_added += stats["relations_upserted"]
