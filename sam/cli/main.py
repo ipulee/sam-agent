@@ -1282,12 +1282,18 @@ async def _run_interactive(runtime: SAMRuntime) -> None:
 
             if raw.startswith("/ingest"):
                 parts = shlex.split(raw)
-                inbox = parts[1] if len(parts) >= 2 else "inbox"
+                zero_flag = "--zero-llm" in parts[1:]
+                pos_args = [p for p in parts[1:] if not p.startswith("--")]
+                inbox = pos_args[0] if pos_args else "inbox"
                 with _sigint_graceful_cancel():
                     with console.status(f"[cyan]Menyerap file dari {inbox}/...[/cyan]") as st:
                         _ACTIVE_STATUS.append(st)
                         try:
-                            stats = await ingest_directory(runtime, inbox)
+                            stats = await ingest_directory(
+                                runtime,
+                                inbox,
+                                zero_llm=True if zero_flag else None,
+                            )
                         finally:
                             _ACTIVE_STATUS.pop()
                 console.print(
@@ -1574,6 +1580,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ing = sub.add_parser("ingest", help="Ingest local documents from inbox/ into ICM memory")
     p_ing.add_argument("inbox_dir", nargs="?", default="inbox", help="Inbox directory")
     p_ing.add_argument("--keep", action="store_true", help="Do not move processed files")
+    p_ing.add_argument("--zero-llm", action="store_true", help="Extract memory locally with 0 LLM/API calls")
 
     sub.add_parser("quota", help="Show daily quota and per-model circuit breaker status")
 
@@ -1624,8 +1631,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 async def _dispatch(args: argparse.Namespace) -> int:
-    needs_api_key = args.command in {None, "run", "ask", "resume", "backfill", "ingest", "code", "daemon"} or (
-        args.command == "eval" and getattr(args, "live_smoke", False)
+    ingest_needs_key = args.command == "ingest" and not getattr(args, "zero_llm", False)
+    needs_api_key = (
+        args.command in {None, "run", "ask", "resume", "backfill", "code", "daemon"}
+        or ingest_needs_key
+        or (args.command == "eval" and getattr(args, "live_smoke", False))
     )
     settings = load_settings(require_api_key=needs_api_key)
     prof_name, prof_db, prof_ws = resolve_profile_paths(getattr(args, "profile", None))
@@ -1952,6 +1962,7 @@ async def _dispatch(args: argparse.Namespace) -> int:
                         runtime,
                         args.inbox_dir,
                         move_processed=not args.keep,
+                        zero_llm=True if args.zero_llm else None,
                     )
                 console.print(
                     f"[green]Ingest selesai:[/green] {stats['files_processed']} file diproses, "
