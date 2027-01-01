@@ -121,38 +121,71 @@ class MemorySubgraph:
     def is_empty(self) -> bool:
         return not self.entities and not self.triples and not self.knowledge
 
-    def format_for_prompt(self, *, max_chars: int = 2400) -> str:
+    def format_for_prompt(
+        self,
+        *,
+        max_chars: int = 2400,
+        concise: bool = False,
+    ) -> str:
         """Render the retrieved memory slice into compact, readable context."""
         if self.is_empty():
             return ""
 
         lines: list[str] = []
-        if self.entities:
-            lines.append("Entities:")
-            for ent in self.entities:
-                desc = f": {ent.description}" if ent.description else ""
-                lines.append(
-                    f"- {ent.name} [{ent.entity_type}] (conf={ent.confidence:.2f}){desc}"
-                )
+        if concise:
+            if self.knowledge:
+                lines.append("Knowledge Notes:")
+                for item in self.knowledge:
+                    urls = (
+                        f" (sources: {', '.join(item.source_urls[:2])})"
+                        if item.source_urls
+                        else ""
+                    )
+                    lines.append(f"- {item.topic}: {item.content}{urls}")
 
-        if self.triples:
-            lines.append("Relations:")
-            for tr in self.triples:
-                ev = f" | {tr.evidence}" if tr.evidence else ""
-                lines.append(
-                    f"- [{tr.source_name}] --({tr.relation_type})--> [{tr.target_name}]{ev}"
-                )
+            triple_names: set[str] = set()
+            if self.triples:
+                lines.append("Relations:")
+                for tr in self.triples:
+                    triple_names.add(tr.source_name)
+                    triple_names.add(tr.target_name)
+                    lines.append(
+                        f"- [{tr.source_name}] --({tr.relation_type})--> [{tr.target_name}]"
+                    )
 
-        if self.knowledge:
-            lines.append("Knowledge Notes:")
-            for item in self.knowledge:
-                urls = (
-                    f" (sources: {', '.join(item.source_urls[:2])})"
-                    if item.source_urls
-                    else ""
-                )
-                why = f" [why: {item.rationale}]" if item.rationale else ""
-                lines.append(f"- {item.topic}: {item.content}{why}{urls}")
+            extra_entities = [e for e in self.entities if e.name not in triple_names]
+            if extra_entities:
+                lines.append("Entities:")
+                for ent in extra_entities:
+                    desc = f": {ent.description}" if ent.description else ""
+                    lines.append(f"- {ent.name} [{ent.entity_type}]{desc}")
+        else:
+            if self.entities:
+                lines.append("Entities:")
+                for ent in self.entities:
+                    desc = f": {ent.description}" if ent.description else ""
+                    lines.append(
+                        f"- {ent.name} [{ent.entity_type}] (conf={ent.confidence:.2f}){desc}"
+                    )
+
+            if self.triples:
+                lines.append("Relations:")
+                for tr in self.triples:
+                    ev = f" | {tr.evidence}" if tr.evidence else ""
+                    lines.append(
+                        f"- [{tr.source_name}] --({tr.relation_type})--> [{tr.target_name}]{ev}"
+                    )
+
+            if self.knowledge:
+                lines.append("Knowledge Notes:")
+                for item in self.knowledge:
+                    urls = (
+                        f" (sources: {', '.join(item.source_urls[:2])})"
+                        if item.source_urls
+                        else ""
+                    )
+                    why = f" [why: {item.rationale}]" if item.rationale else ""
+                    lines.append(f"- {item.topic}: {item.content}{why}{urls}")
 
         rendered = "\n".join(lines)
         if len(rendered) > max_chars:

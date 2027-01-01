@@ -112,6 +112,10 @@ def run_eval_ab() -> dict[str, Any]:
             graph_hit = (expect in graph_text.lower()) and (
                 forbid is None or forbid not in graph_text.lower()
             )
+            concise_text = sub.format_for_prompt(max_chars=2400, concise=True)
+            concise_hit = (expect in concise_text.lower()) and (
+                forbid is None or forbid not in concise_text.lower()
+            )
 
             if graph_hit and not fts_hit:
                 winner = "GRAPH"
@@ -129,6 +133,8 @@ def run_eval_ab() -> dict[str, Any]:
                     "fts_ms": fts_ms,
                     "graph_hit": graph_hit,
                     "graph_tokens": _approx_tokens(graph_text),
+                    "concise_hit": concise_hit,
+                    "concise_tokens": _approx_tokens(concise_text),
                     "graph_ms": graph_ms,
                     "winner": winner,
                 }
@@ -139,27 +145,37 @@ def run_eval_ab() -> dict[str, Any]:
         "total": n,
         "fts_hits": sum(1 for r in results if r["fts_hit"]),
         "graph_hits": sum(1 for r in results if r["graph_hit"]),
+        "concise_hits": sum(1 for r in results if r["concise_hit"]),
         "fts_avg_tokens": round(sum(r["fts_tokens"] for r in results) / n, 1),
         "graph_avg_tokens": round(sum(r["graph_tokens"] for r in results) / n, 1),
+        "concise_avg_tokens": round(sum(r["concise_tokens"] for r in results) / n, 1),
         "cases": results,
     }
 
 
 def _print_report(report: dict[str, Any]) -> None:
-    print("=== SAM Memory A/B Eval: FTS5 vs 2-Hop Graph (0 API quota) ===")
-    print(f"{'CAT':<9} {'QUERY':<15} {'FTS5':<11} {'GRAPH2H':<12} {'WIN'}")
+    print("=== SAM Memory A/B Eval: FTS5 vs Graph2H vs Concise (0 API quota) ===")
+    print(f"{'CAT':<9} {'QUERY':<15} {'FTS5':<10} {'GRAPH2H':<11} {'CONCISE':<11} {'WIN'}")
     for r in report["cases"]:
         f_lbl = f"{'HIT' if r['fts_hit'] else 'MISS'}:{r['fts_tokens']}t"
         g_lbl = f"{'HIT' if r['graph_hit'] else 'MISS'}:{r['graph_tokens']}t"
-        print(f"{r['cat']:<9} {r['query']:<15} {f_lbl:<11} {g_lbl:<12} {r['winner']}")
+        c_lbl = f"{'HIT' if r['concise_hit'] else 'MISS'}:{r['concise_tokens']}t"
+        print(
+            f"{r['cat']:<9} {r['query']:<15} {f_lbl:<10} "
+            f"{g_lbl:<11} {c_lbl:<11} {r['winner']}"
+        )
     print("---")
     print(
-        f"FTS5 hits  : {report['fts_hits']}/{report['total']} "
+        f"FTS5 hits     : {report['fts_hits']}/{report['total']} "
         f"(avg {report['fts_avg_tokens']} tok est)"
     )
     print(
-        f"Graph2H    : {report['graph_hits']}/{report['total']} "
+        f"Graph2H       : {report['graph_hits']}/{report['total']} "
         f"(avg {report['graph_avg_tokens']} tok est)"
+    )
+    print(
+        f"Graph2H(conc) : {report['concise_hits']}/{report['total']} "
+        f"(avg {report['concise_avg_tokens']} tok est)"
     )
 
 
