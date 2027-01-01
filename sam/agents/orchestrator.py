@@ -21,6 +21,7 @@ from sam.core.state_manager import (
 )
 from sam.memory.curator import MemoryCurator
 from sam.memory.episodic import format_lessons_for_prompt, record_lesson
+from sam.memory.raw_events import RawEventStore
 from sam.agents.critic import CriticAgent
 from sam.tools.search import SearchProvider
 
@@ -80,6 +81,7 @@ class Orchestrator:
         self._memory_context_provider = memory_context_provider
         self._memory_curator = memory_curator
         self._critic = critic
+        self._raw_events = RawEventStore(self._state._db_path)
 
     @contextlib.contextmanager
     def event_callback(self, callback: EventCallback | None):
@@ -124,6 +126,14 @@ class Orchestrator:
     ) -> TaskRecord:
         """Create a new task for `goal` and drive it until completion or safe pause."""
         task = self._state.create_task(goal, status=TaskStatus.PENDING)
+        if task.goal.strip():
+            with contextlib.suppress(Exception):
+                self._raw_events.append(
+                    source_type="task",
+                    source_id=task.id,
+                    role_or_tag="goal",
+                    content=task.goal,
+                )
         self._emit(f"Created task {task.id}: {task.goal}")
         return await self.resume_task(task.id, auto_approve=auto_approve)
 
@@ -437,6 +447,14 @@ class Orchestrator:
             final_output=final_output,
             error_message="",
         )
+        if final_output.strip():
+            with contextlib.suppress(Exception):
+                self._raw_events.append(
+                    source_type="task",
+                    source_id=task.id,
+                    role_or_tag="answer",
+                    content=final_output,
+                )
         self._state.log_event(task.id, "TASK_COMPLETED", "Task completed successfully")
         self._emit(f"[{task.id}] Completed.")
 
