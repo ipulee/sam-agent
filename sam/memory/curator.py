@@ -10,6 +10,7 @@ from sam.core.rate_limiter import RateLimitManager
 from sam.memory.embedder import EmbeddingClient
 from sam.memory.icm_store import ICMStore, normalize_entity_name
 from sam.memory.sanitizer import inspect_for_poisoning
+from sam.memory.zero_extract import curate_deterministic
 
 logger = logging.getLogger(__name__)
 
@@ -81,10 +82,12 @@ class MemoryCurator:
         rate_limiter: RateLimitManager,
         store: ICMStore,
         embedder: EmbeddingClient | None = None,
+        default_zero_llm: bool = False,
     ) -> None:
         self._rate_limiter = rate_limiter
         self._store = store
         self._embedder = embedder
+        self._default_zero_llm = default_zero_llm
 
     async def curate_task(
         self,
@@ -94,9 +97,22 @@ class MemoryCurator:
         final_output: str,
         source_urls: list[str] | None = None,
         prior_memory: str = "",
+        zero_llm: bool | None = None,
     ) -> dict[str, int]:
         """Extract and store entities, relations, and knowledge notes for a task."""
         detected_urls = list(source_urls or extract_urls(final_output))
+        use_zero_llm = self._default_zero_llm if zero_llm is None else zero_llm
+        if use_zero_llm:
+            stats = curate_deterministic(
+                store=self._store,
+                goal=goal,
+                final_output=final_output,
+                source_task_id=task_id,
+                source_urls=detected_urls,
+            )
+            logger.info("Curated task %s deterministically (0 LLM): %s", task_id, stats)
+            return stats
+
         url_block = "\n".join(f"- {u}" for u in detected_urls) if detected_urls else "(None)"
 
         prior_block = (

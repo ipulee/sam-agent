@@ -126,16 +126,23 @@ class MemorySubgraph:
         *,
         max_chars: int = 2400,
         concise: bool = False,
+        calibrate: bool = True,
     ) -> str:
         """Render the retrieved memory slice into compact, readable context."""
         if self.is_empty():
             return ""
 
+        active = self
+        if calibrate:
+            from sam.memory.zero_extract import calibrate_subgraph
+
+            active = calibrate_subgraph(self)
+
         lines: list[str] = []
         if concise:
-            if self.knowledge:
+            if active.knowledge:
                 lines.append("Knowledge Notes:")
-                for item in self.knowledge:
+                for item in active.knowledge:
                     urls = (
                         f" (sources: {', '.join(item.source_urls[:2])})"
                         if item.source_urls
@@ -144,41 +151,41 @@ class MemorySubgraph:
                     lines.append(f"- {item.topic}: {item.content}{urls}")
 
             triple_names: set[str] = set()
-            if self.triples:
+            if active.triples:
                 lines.append("Relations:")
-                for tr in self.triples:
+                for tr in active.triples:
                     triple_names.add(tr.source_name)
                     triple_names.add(tr.target_name)
                     lines.append(
                         f"- [{tr.source_name}] --({tr.relation_type})--> [{tr.target_name}]"
                     )
 
-            extra_entities = [e for e in self.entities if e.name not in triple_names]
+            extra_entities = [e for e in active.entities if e.name not in triple_names]
             if extra_entities:
                 lines.append("Entities:")
                 for ent in extra_entities:
                     desc = f": {ent.description}" if ent.description else ""
                     lines.append(f"- {ent.name} [{ent.entity_type}]{desc}")
         else:
-            if self.entities:
+            if active.entities:
                 lines.append("Entities:")
-                for ent in self.entities:
+                for ent in active.entities:
                     desc = f": {ent.description}" if ent.description else ""
                     lines.append(
                         f"- {ent.name} [{ent.entity_type}] (conf={ent.confidence:.2f}){desc}"
                     )
 
-            if self.triples:
+            if active.triples:
                 lines.append("Relations:")
-                for tr in self.triples:
+                for tr in active.triples:
                     ev = f" | {tr.evidence}" if tr.evidence else ""
                     lines.append(
                         f"- [{tr.source_name}] --({tr.relation_type})--> [{tr.target_name}]{ev}"
                     )
 
-            if self.knowledge:
+            if active.knowledge:
                 lines.append("Knowledge Notes:")
-                for item in self.knowledge:
+                for item in active.knowledge:
                     urls = (
                         f" (sources: {', '.join(item.source_urls[:2])})"
                         if item.source_urls
