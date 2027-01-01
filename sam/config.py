@@ -74,6 +74,7 @@ class Settings:
     lang: str = "en"
     web_token: str = ""
     theme: str = "amber"
+    zero_llm_curate: bool = False
 
     def get_provider(self, name: str) -> ProviderConfig | None:
         key = name.strip().lower()
@@ -269,4 +270,5 @@ def load_settings(
             if os.getenv("SAM_THEME", "amber").strip().lower() in {"amber", "sage", "system"}
             else "amber"
         ),
+        zero_llm_curate=_parse_bool(os.getenv("SAM_ZERO_LLM_CURATE"), False),
     )

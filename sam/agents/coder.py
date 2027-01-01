@@ -19,6 +19,7 @@ from sam.core.notify import send_termux_notification
 from sam.core.rate_limiter import QuotaExhaustedError, RateLimitManager, estimate_tokens
 from sam.memory.episodic import format_lessons_for_prompt
 from sam.memory.icm_store import ICMStore
+from sam.memory.zero_extract import format_procedural_traces, record_procedural_trace
 from sam.skills.loader import discover_skills, format_active_skills
 from sam.tools.git_tools import get_git_context
 from sam.tools.workspace import (
@@ -315,6 +316,9 @@ class CoderAgent:
             lessons_txt = format_lessons_for_prompt(self._icm._db_path, task, limit=3, max_chars=600)
             if lessons_txt:
                 parts.append(lessons_txt)
+            proc_txt = format_procedural_traces(self._icm._db_path, task, limit=2, max_tokens=290)
+            if proc_txt:
+                parts.append(proc_txt)
 
         skill_ctx = format_active_skills(discover_skills(), task, max_total_chars=1800)
         if skill_ctx:
@@ -730,6 +734,25 @@ class CoderAgent:
             final_status = "MAX_STEPS"
         else:
             final_status = "COMPLETED"
+        if final_status == "COMPLETED" and history:
+            trace_db = db_path or (self._icm._db_path if self._icm is not None else None)
+            if trace_db is not None:
+                last_verify = ""
+                for _, act_lbl, obs in reversed(history):
+                    if act_lbl.startswith("run_check(") and obs.startswith("PASS"):
+                        last_verify = act_lbl[len("run_check(") : -1]
+                        break
+                if not last_verify and compile_check is not None and compile_check.ok:
+                    last_verify = compile_check.command
+                with contextlib.suppress(Exception):
+                    record_procedural_trace(
+                        trace_db,
+                        task=cleaned_task,
+                        history=history,
+                        modified_files=modified_files,
+                        verify_cmd=last_verify,
+                        outcome="COMPLETED",
+                    )
         send_termux_notification(
             "SAM Build Selesai" if final_status == "COMPLETED" else "SAM Build Batas Step",
             f"{len(modified_files)} file diubah ({elapsed:.1f}s).",
