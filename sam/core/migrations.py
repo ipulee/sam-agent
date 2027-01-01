@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST_SCHEMA_VERSION = 6
+LATEST_SCHEMA_VERSION = 7
 
 TRUST_SCORES: dict[str, float] = {
     "manual": 1.0,
@@ -256,6 +256,30 @@ def _migrate_to_v6(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 6;")
 
 
+def _migrate_to_v7(conn: sqlite3.Connection) -> None:
+    """Add v2.2.0 procedural_traces table for rule-extracted compact tool procedures."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS procedural_traces (
+            id TEXT PRIMARY KEY,
+            task_pattern TEXT NOT NULL,
+            steps_json TEXT NOT NULL,
+            files_json TEXT NOT NULL DEFAULT '[]',
+            verify_cmd TEXT NOT NULL DEFAULT '',
+            outcome TEXT NOT NULL DEFAULT 'COMPLETED',
+            tokens_est INTEGER NOT NULL DEFAULT 0,
+            hit_count INTEGER NOT NULL DEFAULT 1,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_procedural_traces_updated ON procedural_traces (updated_at);"
+    )
+    conn.execute("PRAGMA user_version = 7;")
+
+
 def apply_migrations(conn: sqlite3.Connection) -> int:
     """Apply any pending schema migrations and return the resulting version."""
     current = get_schema_version(conn)
@@ -277,4 +301,7 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
     if current < 6:
         _migrate_to_v6(conn)
         current = 6
+    if current < 7:
+        _migrate_to_v7(conn)
+        current = 7
     return current
