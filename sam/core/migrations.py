@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST_SCHEMA_VERSION = 5
+LATEST_SCHEMA_VERSION = 6
 
 TRUST_SCORES: dict[str, float] = {
     "manual": 1.0,
@@ -220,6 +220,42 @@ def _migrate_to_v5(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 5;")
 
 
+def _migrate_to_v6(conn: sqlite3.Connection) -> None:
+    """Add v2.1.0 append-only raw_events ledger and FTS5 index."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS raw_events (
+            id TEXT PRIMARY KEY,
+            source_type TEXT NOT NULL,
+            source_id TEXT NOT NULL DEFAULT '',
+            role_or_tag TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            created_at REAL NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_raw_events_created ON raw_events (created_at);"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_raw_events_source ON raw_events (source_type, source_id);"
+    )
+    conn.execute(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS raw_events_fts
+        USING fts5(
+            event_id UNINDEXED,
+            source_type,
+            role_or_tag,
+            content,
+            tokenize="unicode61 tokenchars '_.-'"
+        );
+        """
+    )
+    conn.execute("PRAGMA user_version = 6;")
+
+
 def apply_migrations(conn: sqlite3.Connection) -> int:
     """Apply any pending schema migrations and return the resulting version."""
     current = get_schema_version(conn)
@@ -238,4 +274,7 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
     if current < 5:
         _migrate_to_v5(conn)
         current = 5
+    if current < 6:
+        _migrate_to_v6(conn)
+        current = 6
     return current
