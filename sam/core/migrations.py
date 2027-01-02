@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST_SCHEMA_VERSION = 8
+LATEST_SCHEMA_VERSION = 9
 
 TRUST_SCORES: dict[str, float] = {
     "manual": 1.0,
@@ -320,6 +320,55 @@ def _migrate_to_v8(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 8;")
 
 
+def _migrate_to_v9(conn: sqlite3.Connection) -> None:
+    """Add v2.4.0 peer_agents and peer_contracts tables for A2A trust and negotiation."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS peer_agents (
+            peer_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            base_url TEXT NOT NULL UNIQUE,
+            endpoint_url TEXT NOT NULL,
+            card_json TEXT NOT NULL,
+            card_hash TEXT NOT NULL,
+            trust_score REAL NOT NULL DEFAULT 0.6,
+            success_count INTEGER NOT NULL DEFAULT 0,
+            failure_count INTEGER NOT NULL DEFAULT 0,
+            violation_count INTEGER NOT NULL DEFAULT 0,
+            quarantined INTEGER NOT NULL DEFAULT 0,
+            last_seen_at REAL NOT NULL,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_peer_agents_trust ON peer_agents (quarantined, trust_score);"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS peer_contracts (
+            id TEXT PRIMARY KEY,
+            peer_id TEXT NOT NULL,
+            goal_summary TEXT NOT NULL,
+            allowed_scopes_json TEXT NOT NULL,
+            required_keys_json TEXT NOT NULL,
+            max_steps INTEGER NOT NULL,
+            max_chars INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            violation_reason TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            FOREIGN KEY (peer_id) REFERENCES peer_agents(peer_id) ON DELETE CASCADE
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_peer_contracts_peer ON peer_contracts (peer_id, created_at);"
+    )
+    conn.execute("PRAGMA user_version = 9;")
+
+
 def apply_migrations(conn: sqlite3.Connection) -> int:
     """Apply any pending schema migrations and return the resulting version."""
     current = get_schema_version(conn)
@@ -347,4 +396,7 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
     if current < 8:
         _migrate_to_v8(conn)
         current = 8
+    if current < 9:
+        _migrate_to_v9(conn)
+        current = 9
     return current

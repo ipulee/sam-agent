@@ -22,7 +22,7 @@ from sam.core.state_manager import TaskStatus
 from sam.core.time_utils import resolve_tz
 from sam.memory.dream import run_dream_cycle
 from sam.memory.ingest import SUPPORTED_EXTENSIONS, ingest_directory
-from sam.skills.distiller import distill_draft_skills
+from sam.skills.distiller import compile_habits, distill_draft_skills
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +151,7 @@ async def run_daemon_tick(
     if dream_enabled and last_dream_date != today:
         report = run_dream_cycle(runtime.settings.db_path, dry_run=False)
         distill_draft_skills(runtime.settings.db_path)
+        compile_habits(runtime.settings.db_path)
         dream_ran = True
         dream_changes = report.total_changes()
         next_dream_date = today

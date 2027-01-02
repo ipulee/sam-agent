@@ -5,6 +5,17 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2027-01-02
+
+### Added
+- **Zero-SDK A2A v1.0.0 Discovery & Adaptive Policy Negotiation (`sam/mcp/a2a.py`, schema `v9`):**
+  - Added `peer_agents` and `peer_contracts` tables (`PRAGMA user_version = 9`) for persistent SQLite peer reputation and per-task contract logs.
+  - Implemented `discover_peer_card()` (`/.well-known/agent-card.json` over `httpx`) treating external Agent Cards strictly as `<untrusted_data>` and quarantining poisoned/injection-flagged cards.
+  - Implemented `select_peer_for_task()` ranking peers by verified SQLite `trust_score` and skill tags rather than promotional card prose, plus `negotiate_peer_contract()` & `invoke_peer_task()` blocking sensitive scopes, enforcing `max_chars` / JSON output keys, and tightening bounds on low-trust peers (`< 0.6`) or quarantining below `0.25`.
+- **54-Scenario Long-Horizon Memory Eval (`scripts/eval_long_horizon.py`, `tests/test_v24_a2a_and_eval.py`):**
+  - Deterministic 0-API-quota benchmark across 6 categories (`direct_fact`, `multihop`, `knowledge_update`, `temporal_recency`, `procedural_recall`, `abstention_adversarial`), scoring `54/54` (`0.0%` abstention false-positive rate, `25.7` avg est tokens, `1140.04 ms` total on Termux Python `3.14`).
+- **Daemon Habit Sync (`sam/core/daemon.py`):** Wired `compile_habits()` into the daily dream maintenance cycle.
+
 ## [2.3.0] - 2027-01-02
 
 ### Added

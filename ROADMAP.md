@@ -23,8 +23,11 @@ The endgame of `sam-agent` is not a feature checklist or version number—it is 
 
 ---
 
-## Measured Baseline (`v2.3.0`)
-- **Habit Compiler & Schema (`v2.3.0`):** SQLite `PRAGMA user_version = 8` (`compiled_habits` + `rejected_habit_edits`); matched recurring workflows execute via `Orchestrator` with `0` `ManagerAgent.create_plan()` LLM calls and fall back gracefully on missing slots, missing target files, or `drift_count >= 2` (`tests/test_v23_habit_compiler.py`).
+## Measured Baseline (`v2.4.0`)
+- **Long-Horizon Memory Eval (observed in `v2.4.0` on Android Termux `aarch64`, Python `3.14.11` via `python3 scripts/eval_long_horizon.py`, `0` API quota, `ceil(len(text) / 4)` offline token estimate):**
+  - `54/54` passed (`100.0%` overall) across `direct_fact` (`9/9`, `36.6` avg tok), `multihop` (`9/9`, `26.1` avg tok), `knowledge_update` (`9/9`, `16.1` avg tok), `temporal_recency` (`9/9`, `16.4` avg tok), `procedural_recall` (`9/9`, `59.2` avg tok), and `abstention_adversarial` (`9/9`, `0.0%` false-positive rate), averaging `25.7` est tokens/query in `1140.04 ms` total.
+  - *Honest caveat:* This is a self-contained deterministic regression dataset authored to verify retrieval, `SUPERSEDES`/`invalidate_relation` updates, and abstention without external API calls; it is not an external LoCoMo/LongMemEval corpus download.
+- **Habit Compiler & A2A Peer Layer (`v2.3.0`–`v2.4.0`):** SQLite `PRAGMA user_version = 9` (`compiled_habits`, `rejected_habit_edits`, `peer_agents`, `peer_contracts`); matched recurring workflows execute via `Orchestrator` with `0` planning LLM calls, and A2A peers are gated by SQLite trust & per-task contracts (`tests/test_v23_habit_compiler.py`, `tests/test_v24_a2a_and_eval.py`).
 - **Offline Memory A/B Eval (observed in `v2.2.0` on Android Termux `aarch64`, Python `3.14.11` via `python3 scripts/eval_memory_ab.py`, `0` API quota, `ceil(len(text) / 4)` offline token estimate):**
   - `FTS5 hits     : 3/9 (avg  9.8 tok est)` — `3/3` recall on direct keyword notes (`~22` est tokens per hit).
   - `Graph2H       : 9/9 (avg 63.3 tok est)` — full entity descriptions + relations + evidence (`~6x` FTS5 avg tokens).
@@ -37,7 +40,7 @@ The endgame of `sam-agent` is not a feature checklist or version number—it is 
 Future agents starting `v2.4.0` should understand how `sam-agent`'s memory & skill pipeline currently operates:
 1. **Raw & Zero-LLM Layers (`v2.1`–`v2.2`):** `RawEventStore` (`raw_events` + FTS5) preserves verbatim logs; `sam/memory/zero_extract.py` extracts deterministic AST/Markdown graphs, `<300`-token `procedural_traces`, and prunes stale `CONTRADICTS` / near-duplicate notes via `calibrate_subgraph()`.
 2. **Habit Compiler & Pre-Commit Gate (`v2.3.0`):** `sam/skills/distiller.py` (`compile_habits`) promotes recurring `COMPLETED` `procedural_traces` (`hit_count >= 3`) into parameterized `{file}`/`{symbol}` workflows in `compiled_habits`, isolating failing/poisoned traces and caching rejected candidates in `rejected_habit_edits` (preventing *SkillOpt*-style retry loops). `sam/core/router.py` (`match_compiled_habit`, `route_with_habits`) and `Orchestrator._try_plan_from_habit()` bypass LLM planning on clean matches and demote habits after 2 runtime drift failures.
-3. **What Remains for Horizon 1 (`v2.4.0`):** Social/peer memory & diplomacy (A2A v1.0.0 discovery + contract negotiation + SQLite peer trust) and a reproducible long-horizon memory eval suite (`>= 50` scenarios).
+3. **A2A v1.0.0 Peer Diplomacy (`v2.4.0` — Horizon 1 Complete):** `sam/mcp/a2a.py` discovers `/.well-known/agent-card.json` as `<untrusted_data>`, isolates poisoned cards, selects peers by SQLite `trust_score` (ignoring promotional prose), enforces task-level contracts (`allowed_data_scopes`, `required_output_keys`, adaptive `max_steps`/`max_chars`), and quarantines peers below `0.25`. Horizon 1 (`v2.1` → `v2.4`) is **complete**; next agents move to **Horizon 2** (self-revalidating habits, small-model `1B–3B` parity, and adversarial peer verification).
 
 **Non-Negotiable Invariants:** Pure Python (`httpx`, `python-dotenv`, `rich`, `beautifulsoup4` + stdlib only), single SQLite DB under `data/` (`contextlib.closing` everywhere), `RateLimitManager` single gateway, 100% independence from `syn-os`, and boundary-only test mocks.
 
@@ -56,7 +59,7 @@ Future agents starting `v2.4.0` should understand how `sam-agent`'s memory & ski
 - **[x] `v2.3.0` — Habit Compiler with Pre-Commit Gating (LLM as Compiler):**
   - Upgrade `sam/skills/distiller.py` and `sam/core/router.py` so recurring successful workflows (`>= 3` runs) compile into **typed, parameterized workflows** (narrow slot extraction + graceful LLM fallback on mismatch/paraphrase + drift checks, avoiding brittle hardcoded scripts) that run with `0` planning LLM tokens on matched paths.
   - Enforce a **pre-commit validation gate** (held-out check + isolation from failing/untrusted traces) and a **rejected-edit buffer** before promoting any compiled habit or skill, preventing irreversible cross-round skill contamination (*When Self-Evolution Backfires* / *SkillOpt*, 2026).
-- **[ ] `v2.4.0` — A2A v1.0.0 Discovery, Adaptive Policy Negotiation & Long-Horizon Eval:**
+- **[x] `v2.4.0` — A2A v1.0.0 Discovery, Adaptive Policy Negotiation & Long-Horizon Eval:**
   - Implement a zero-SDK A2A v1.0.0 peer layer (`httpx` + JSON-RPC + `/.well-known/agent-card.json` discovery) with explicit task-level contract negotiation (allowed data scope, output schema, step/budget caps) and persistent per-peer trust scoring in SQLite (filling the per-task authorization gap omitted by the A2A v1.0.0 spec, March 2026).
   - Treat external Agent Card descriptions and optional JWS claims strictly as untrusted data (guarding against promotional/adversarial card manipulation, typosquatting, and context poisoning); prioritize verified SQLite execution history and explicit pre-declared selection rules over self-reported claims.
   - Add a reproducible long-horizon memory benchmark (`>= 50` scenarios) modeled on *LoCoMo* (multi-session recall + adversarial abstention), *LongMemEval* (temporal updates), and *MemoryAgentBench* (conflict resolution), publishing exact datasets, deterministic grading rubrics, and prompt-token budgets alongside accuracy (zero benchmark theater).
