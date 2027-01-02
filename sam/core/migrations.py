@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-LATEST_SCHEMA_VERSION = 7
+LATEST_SCHEMA_VERSION = 8
 
 TRUST_SCORES: dict[str, float] = {
     "manual": 1.0,
@@ -280,6 +280,46 @@ def _migrate_to_v7(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA user_version = 7;")
 
 
+def _migrate_to_v8(conn: sqlite3.Connection) -> None:
+    """Add v2.3.0 compiled_habits and rejected_habit_edits tables."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS compiled_habits (
+            id TEXT PRIMARY KEY,
+            slug TEXT NOT NULL UNIQUE,
+            description TEXT NOT NULL,
+            intent_tokens_json TEXT NOT NULL,
+            slots_json TEXT NOT NULL,
+            steps_json TEXT NOT NULL,
+            verify_cmd TEXT NOT NULL DEFAULT '',
+            source_trace_ids_json TEXT NOT NULL DEFAULT '[]',
+            validation_score REAL NOT NULL DEFAULT 0.0,
+            hit_count INTEGER NOT NULL DEFAULT 0,
+            drift_count INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_compiled_habits_status ON compiled_habits (status, hit_count);"
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS rejected_habit_edits (
+            id TEXT PRIMARY KEY,
+            candidate_hash TEXT NOT NULL UNIQUE,
+            slug TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            source_trace_id TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+        """
+    )
+    conn.execute("PRAGMA user_version = 8;")
+
+
 def apply_migrations(conn: sqlite3.Connection) -> int:
     """Apply any pending schema migrations and return the resulting version."""
     current = get_schema_version(conn)
@@ -304,4 +344,7 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
     if current < 7:
         _migrate_to_v7(conn)
         current = 7
+    if current < 8:
+        _migrate_to_v8(conn)
+        current = 8
     return current

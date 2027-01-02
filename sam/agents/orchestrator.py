@@ -12,6 +12,7 @@ from sam.agents.manager import ExecutionPlan, ManagerAgent, PlannedSubtask
 from sam.agents.workers import BaseWorker, WorkerContext, build_default_workers
 from sam.config import Settings
 from sam.core.rate_limiter import QuotaExhaustedError, RateLimitManager
+from sam.core.router import match_compiled_habit
 from sam.core.state_manager import (
     StateManager,
     SubtaskRecord,
@@ -22,6 +23,7 @@ from sam.core.state_manager import (
 from sam.memory.curator import MemoryCurator
 from sam.memory.episodic import format_lessons_for_prompt, record_lesson
 from sam.memory.raw_events import RawEventStore
+from sam.skills.distiller import record_habit_outcome
 from sam.agents.critic import CriticAgent
 from sam.tools.search import SearchProvider
 
@@ -82,6 +84,7 @@ class Orchestrator:
         self._memory_curator = memory_curator
         self._critic = critic
         self._raw_events = RawEventStore(self._state._db_path)
+        self._active_task_habits: dict[str, str] = {}
 
     @contextlib.contextmanager
     def event_callback(self, callback: EventCallback | None):
@@ -166,12 +169,15 @@ class Orchestrator:
         )
         if needs_planning:
             self._state.update_task_status(task.id, TaskStatus.PLANNING)
-            self._emit(f"[{task.id}] ManagerAgent is planning...")
+            plan = self._try_plan_from_habit(task)
+            if plan is None:
+                self._emit(f"[{task.id}] ManagerAgent is planning...")
             try:
-                plan = await self._manager.create_plan(
-                    goal=task.goal,
-                    memory_context=memory_context,
-                )
+                if plan is None:
+                    plan = await self._manager.create_plan(
+                        goal=task.goal,
+                        memory_context=memory_context,
+                    )
             except QuotaExhaustedError as exc:
                 self._state.update_task_status(
                     task.id,
@@ -345,6 +351,10 @@ class Orchestrator:
                         lesson=f_err[:240],
                         outcome="FAILURE",
                     )
+                habit_slug = self._active_task_habits.pop(task.id, None)
+                if habit_slug is not None:
+                    with contextlib.suppress(Exception):
+                        record_habit_outcome(self._state._db_path, slug=habit_slug, success=False)
                 self._emit(f"[{task.id}] Step {f_sub.seq} failed: {f_err}")
                 return self._require_task(task.id)
 
@@ -455,6 +465,10 @@ class Orchestrator:
                     role_or_tag="answer",
                     content=final_output,
                 )
+        habit_slug = self._active_task_habits.pop(task.id, None)
+        if habit_slug is not None:
+            with contextlib.suppress(Exception):
+                record_habit_outcome(self._state._db_path, slug=habit_slug, success=True)
         self._state.log_event(task.id, "TASK_COMPLETED", "Task completed successfully")
         self._emit(f"[{task.id}] Completed.")
 
@@ -488,6 +502,38 @@ class Orchestrator:
                 self._emit(f"[{task.id}] ICM curation skipped: {exc}")
 
         return self._require_task(task.id)
+
+    def _try_plan_from_habit(self, task: TaskRecord) -> ExecutionPlan | None:
+        habit_match = match_compiled_habit(self._state._db_path, task.goal)
+        if habit_match is None:
+            return None
+        worker_kind = (
+            "coder"
+            if (habit_match.verify_cmd or any(k.startswith("file") for k in habit_match.bound_slots))
+            and "coder" in self._workers
+            else "writer"
+        )
+        self._active_task_habits[task.id] = habit_match.slug
+        self._state.log_event(
+            task.id,
+            "HABIT_MATCHED",
+            f"Matched compiled habit '{habit_match.slug}' (0 planning calls)",
+        )
+        self._emit(f"[{task.id}] Compiled habit '{habit_match.slug}' matched (0 planning tokens).")
+        return ExecutionPlan(
+            summary=f"Compiled habit: {habit_match.slug}",
+            estimated_calls=len(habit_match.steps),
+            subtasks=[
+                PlannedSubtask(
+                    seq=idx,
+                    title=step[:80],
+                    worker_type=worker_kind,
+                    instruction=f"Execute compiled step '{step}' for goal: {task.goal}",
+                    depends_on=[idx - 1] if idx > 1 else [],
+                )
+                for idx, step in enumerate(habit_match.steps, 1)
+            ],
+        )
 
     def _require_task(self, task_id: str) -> TaskRecord:
         task = self._state.get_task(task_id)
