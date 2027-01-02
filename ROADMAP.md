@@ -23,13 +23,23 @@ The endgame of `sam-agent` is not a feature checklist or version number—it is 
 
 ---
 
-## Measured Baseline (`v2.2.0`)
-Observed on Android Termux (`aarch64`, Python `3.14.11`) via `python3 scripts/eval_memory_ab.py` on an isolated temporary SQLite database (`0` API quota, `ceil(len(text) / 4)` offline token estimate):
+## Measured Baseline (`v2.3.0`)
+- **Habit Compiler & Schema (`v2.3.0`):** SQLite `PRAGMA user_version = 8` (`compiled_habits` + `rejected_habit_edits`); matched recurring workflows execute via `Orchestrator` with `0` `ManagerAgent.create_plan()` LLM calls and fall back gracefully on missing slots, missing target files, or `drift_count >= 2` (`tests/test_v23_habit_compiler.py`).
+- **Offline Memory A/B Eval (observed in `v2.2.0` on Android Termux `aarch64`, Python `3.14.11` via `python3 scripts/eval_memory_ab.py`, `0` API quota, `ceil(len(text) / 4)` offline token estimate):**
+  - `FTS5 hits     : 3/9 (avg  9.8 tok est)` — `3/3` recall on direct keyword notes (`~22` est tokens per hit).
+  - `Graph2H       : 9/9 (avg 63.3 tok est)` — full entity descriptions + relations + evidence (`~6x` FTS5 avg tokens).
+  - `Graph2H(conc) : 9/9 (avg 29.7 tok est)` — `concise=True` drops redundant entity bullets and boilerplate (`~53%` token reduction) while keeping `9/9` hits.
+  - *Honest caveat:* `6/9` fixture cases (`multihop` and `trap`) store facts as graph entities/relations rather than `icm_knowledge` notes, exaggerating raw FTS5 misses while clearly exposing Graph2H token overhead on direct queries.
 
-- `FTS5 hits     : 3/9 (avg  9.8 tok est)` — `3/3` recall on direct keyword notes (`~22` est tokens per hit).
-- `Graph2H       : 9/9 (avg 63.3 tok est)` — full entity descriptions + relations + evidence (`~6x` FTS5 avg tokens).
-- `Graph2H(conc) : 9/9 (avg 29.7 tok est)` — `concise=True` drops redundant entity bullets and boilerplate (`~53%` token reduction) while keeping `9/9` hits.
-- *Honest caveat:* `6/9` fixture cases (`multihop` and `trap`) store facts as graph entities/relations rather than `icm_knowledge` notes, exaggerating raw FTS5 misses while clearly exposing Graph2H token overhead on direct queries.
+---
+
+## Handoff Context for Next Agent (`v2.3.0` Equilibrium)
+Future agents starting `v2.4.0` should understand how `sam-agent`'s memory & skill pipeline currently operates:
+1. **Raw & Zero-LLM Layers (`v2.1`–`v2.2`):** `RawEventStore` (`raw_events` + FTS5) preserves verbatim logs; `sam/memory/zero_extract.py` extracts deterministic AST/Markdown graphs, `<300`-token `procedural_traces`, and prunes stale `CONTRADICTS` / near-duplicate notes via `calibrate_subgraph()`.
+2. **Habit Compiler & Pre-Commit Gate (`v2.3.0`):** `sam/skills/distiller.py` (`compile_habits`) promotes recurring `COMPLETED` `procedural_traces` (`hit_count >= 3`) into parameterized `{file}`/`{symbol}` workflows in `compiled_habits`, isolating failing/poisoned traces and caching rejected candidates in `rejected_habit_edits` (preventing *SkillOpt*-style retry loops). `sam/core/router.py` (`match_compiled_habit`, `route_with_habits`) and `Orchestrator._try_plan_from_habit()` bypass LLM planning on clean matches and demote habits after 2 runtime drift failures.
+3. **What Remains for Horizon 1 (`v2.4.0`):** Social/peer memory & diplomacy (A2A v1.0.0 discovery + contract negotiation + SQLite peer trust) and a reproducible long-horizon memory eval suite (`>= 50` scenarios).
+
+**Non-Negotiable Invariants:** Pure Python (`httpx`, `python-dotenv`, `rich`, `beautifulsoup4` + stdlib only), single SQLite DB under `data/` (`contextlib.closing` everywhere), `RateLimitManager` single gateway, 100% independence from `syn-os`, and boundary-only test mocks.
 
 ---
 
@@ -43,13 +53,13 @@ Observed on Android Termux (`aarch64`, Python `3.14.11`) via `python3 scripts/ev
   - Extract deterministic entities, relations, code symbols, `[[wikilinks]]`, and failure lessons locally without spending LLM calls on routine memory writes; reserve `MemoryCurator` LLM calls for optional deep synthesis.
   - Extract compact rule-based procedural traces (`<300` est tokens: ordered tool steps, artifacts touched, and exact verify commands, inspired by *Memorable* 2026) directly from `CoderAgent` / `Orchestrator` runs with `0` LLM calls.
   - Apply deterministic evidence calibration (conflict and temporal filtering before prompt injection without calling an LLM, inspired by *Zero-Mem* 2026).
-- **[ ] `v2.3.0` — Habit Compiler with Pre-Commit Gating (LLM as Compiler):**
+- **[x] `v2.3.0` — Habit Compiler with Pre-Commit Gating (LLM as Compiler):**
   - Upgrade `sam/skills/distiller.py` and `sam/core/router.py` so recurring successful workflows (`>= 3` runs) compile into **typed, parameterized workflows** (narrow slot extraction + graceful LLM fallback on mismatch/paraphrase + drift checks, avoiding brittle hardcoded scripts) that run with `0` planning LLM tokens on matched paths.
   - Enforce a **pre-commit validation gate** (held-out check + isolation from failing/untrusted traces) and a **rejected-edit buffer** before promoting any compiled habit or skill, preventing irreversible cross-round skill contamination (*When Self-Evolution Backfires* / *SkillOpt*, 2026).
-- **[ ] `v2.4.0` — A2A Discovery, Adaptive Policy Negotiation & Long-Horizon Eval:**
-  - Implement a zero-SDK peer agent layer (`httpx` + JSON-RPC + Agent Card discovery) with explicit contract negotiation (allowed data, output schema, step/budget caps) and persistent per-peer trust scoring in SQLite.
-  - Treat external Agent Card descriptions strictly as untrusted data (guarding against promotional/adversarial card manipulation shown in *A2AEcoBench* 2026); prioritize verified SQLite execution history and explicit pre-declared selection rules over self-reported claims.
-  - Add a reproducible long-horizon memory benchmark modeled on LoCoMo / DolphinBench subsets (`>= 50` scenarios) publishing exact datasets, deterministic grading rubrics, and prompt-token budgets alongside accuracy (zero benchmark theater).
+- **[ ] `v2.4.0` — A2A v1.0.0 Discovery, Adaptive Policy Negotiation & Long-Horizon Eval:**
+  - Implement a zero-SDK A2A v1.0.0 peer layer (`httpx` + JSON-RPC + `/.well-known/agent-card.json` discovery) with explicit task-level contract negotiation (allowed data scope, output schema, step/budget caps) and persistent per-peer trust scoring in SQLite (filling the per-task authorization gap omitted by the A2A v1.0.0 spec, March 2026).
+  - Treat external Agent Card descriptions and optional JWS claims strictly as untrusted data (guarding against promotional/adversarial card manipulation, typosquatting, and context poisoning); prioritize verified SQLite execution history and explicit pre-declared selection rules over self-reported claims.
+  - Add a reproducible long-horizon memory benchmark (`>= 50` scenarios) modeled on *LoCoMo* (multi-session recall + adversarial abstention), *LongMemEval* (temporal updates), and *MemoryAgentBench* (conflict resolution), publishing exact datasets, deterministic grading rubrics, and prompt-token budgets alongside accuracy (zero benchmark theater).
 
 ### Horizon 2 — Self-Evolving Epistemic Mind & Small-Model Parity
 - **Self-Revalidating Habits:** Automatically detect when compiled reflexes drift from changing workspace/external state, re-verify assumptions in sandboxed checks, and supersede stale lessons without erasing raw logs.

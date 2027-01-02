@@ -5,6 +5,16 @@ All notable changes to **Sovereign Agentic Memory (`sam-agent`)** will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2027-01-02
+
+### Added
+- **Habit Compiler & Pre-Commit Gating (`sam/skills/distiller.py`, schema `v8`):**
+  - Added `compiled_habits` and `rejected_habit_edits` tables (`PRAGMA user_version = 8`) to compile recurring `COMPLETED` `procedural_traces` (`hit_count >= 3`) into typed, parameterized slot workflows (`{file}`, `{symbol}`) while isolating failing, secret-bearing, or poisoned traces.
+  - Enforced a deterministic pre-commit validation gate (rejected-edit buffer check, held-out slot synthesis validation, and conflict check against newer `FAILURE` `episodic_lessons`) plus automatic demotion (`drift_count >= 2`).
+- **Zero-Token Habit Routing & Orchestrator Bypass (`sam/core/router.py`, `sam/agents/orchestrator.py`):**
+  - Added `match_compiled_habit()` and `route_with_habits()` with drift checks and graceful LLM fallback when slots/files mismatch or drift occurs.
+  - Wired `Orchestrator` to construct `ExecutionPlan` deterministically from matched habits with `0` `ManagerAgent.create_plan()` LLM calls and record runtime habit outcomes (`tests/test_v23_habit_compiler.py`).
+
 ## [2.2.0] - 2027-01-01
 
 ### Added
