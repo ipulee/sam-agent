@@ -64,10 +64,16 @@ Future agents starting `v2.4.0` should understand how `sam-agent`'s memory & ski
   - Treat external Agent Card descriptions and optional JWS claims strictly as untrusted data (guarding against promotional/adversarial card manipulation, typosquatting, and context poisoning); prioritize verified SQLite execution history and explicit pre-declared selection rules over self-reported claims.
   - Add a reproducible long-horizon memory benchmark (`>= 50` scenarios) modeled on *LoCoMo* (multi-session recall + adversarial abstention), *LongMemEval* (temporal updates), and *MemoryAgentBench* (conflict resolution), publishing exact datasets, deterministic grading rubrics, and prompt-token budgets alongside accuracy (zero benchmark theater).
 
-### Horizon 2 — Self-Evolving Epistemic Mind & Small-Model Parity
-- **Self-Revalidating Habits:** Automatically detect when compiled reflexes drift from changing workspace/external state, re-verify assumptions in sandboxed checks, and supersede stale lessons without erasing raw logs.
-- **Small-Model Parity:** Maintain reliable multi-step execution when backed by compact local offline models (`1B–3B` class on mobile) by offloading state, memory, and deterministic habits into SQLite.
-- **Adversarial Peer Verification:** Treat outputs from external negotiated agents as untrusted data verified against explicit contracts before curating into long-term memory.
+### Horizon 2 — Self-Evolving Epistemic Mind & Small-Model Parity (`v2.5` → `v2.7`)
+- **[ ] `v2.5.0` — Self-Revalidating Habits & Anti-Saturation Eval (`sam/skills/distiller.py`, `scripts/eval_long_horizon.py`):**
+  - Add staged habit revalidation (`workspace` file-hash/existence drift detection + sandboxed `_heldout_validate` re-check) before re-activating `demoted` habits or superseding stale `procedural_traces` without erasing `raw_events`.
+  - Address **eval saturation** (*Anthropic*, 2026): since the `54`-scenario baseline already hits `100%`, add a harder `v2` stress tier (noisy paraphrases, multi-session contradictions, and real workspace-drift cases) so future memory changes are measured against non-saturated headroom.
+- **[ ] `v2.6.0` — Small-Model Parity via Cascade & Offload (`sam/core/router.py`, `sam/agents/`):**
+  - Target reliable local/mobile `1B–4B` SLMs (`ollama:` / Q4 local models) using 2026 empirical findings: SLMs match large models on narrow single-turn structured JSON/tool calls but guess wrongly `~80%` on open-ended knowledge and fail multi-step planning.
+  - Enforce tight single-step JSON schemas with an explicit `"ABSTAIN"` / `"INSUFFICIENT_EVIDENCE"` option, offload state/memory/habits into SQLite, and support a **Large Planner → Small Executor** cascade (cloud `brain` plans/compiles habits once; local `1B–4B` `hands` executes bounded steps).
+- **[ ] `v2.7.0` — Adversarial Peer Verification & Curate Gate (`sam/mcp/a2a.py`, `sam/memory/curator.py`):**
+  - Cross-check negotiated external A2A peer outputs against `PeerContract` schemas and local `RawEventStore`/ICM evidence before memory curation; quarantine unverified or conflicting peer claims at low trust (`<= 0.45`) instead of auto-promoting them.
+- *Explicitly excluded from Horizon 2 (zero-bloat):* No on-device LoRA/RL weight training, PyTorch/FAISS dependencies, or heavy OpenTelemetry collectors.
 
 ### Horizon 3 — Endgame Validation (Asymptotic Zero-Token Sovereignty)
 - **Empirical Amortization Curve:** Demonstrate across a reproducible 100-task recurring workload that per-task LLM token consumption drops toward zero on routine paths while a single `sam.db` serves as a shared portable brain across external harnesses (`sam mcp serve`) and negotiated peer agents.
